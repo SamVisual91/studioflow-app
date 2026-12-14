@@ -41,24 +41,28 @@ function SubmitInquiryButton() {
   );
 }
 
-export function PublicContactForm() {
+export function PublicContactForm({ today }: { today: string }) {
   const [service, setService] = useState("Wedding");
 
   return (
     <form action={createPublicInquiryAction} className="mt-6 grid gap-4">
+      <label aria-hidden="true" className="absolute -left-[10000px] h-px w-px overflow-hidden">
+        Leave this field blank
+        <input autoComplete="off" name="websiteUrl" tabIndex={-1} type="text" />
+      </label>
       <p className="text-xs uppercase tracking-[0.16em] text-white/45">Fields marked * are required.</p>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="grid gap-2 text-sm font-medium text-white/88">
           <span>
             Name <span className="text-[#d0b18a]">*</span>
           </span>
-          <input className={fieldClassName} name="name" required />
+          <input autoComplete="name" className={fieldClassName} maxLength={150} name="name" required />
         </label>
         <label className="grid gap-2 text-sm font-medium text-white/88">
           <span>
             Email <span className="text-[#d0b18a]">*</span>
           </span>
-          <input className={fieldClassName} name="email" required type="email" />
+          <input autoComplete="email" className={fieldClassName} maxLength={254} name="email" required type="email" />
         </label>
       </div>
 
@@ -92,7 +96,7 @@ export function PublicContactForm() {
               <span>
                 Project date <span className="text-[#d0b18a]">*</span>
               </span>
-              <input className={fieldClassName} name="eventDate" required type="date" />
+              <input className={fieldClassName} min={today} name="eventDate" required type="date" />
             </label>
             <label className="grid gap-2 text-sm font-medium text-white/88">
               Budget

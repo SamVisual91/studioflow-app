@@ -4,6 +4,7 @@ import { PublicContactForm } from "@/components/public-contact-form";
 import { PublicSiteShell } from "@/components/public-site-shell";
 import { StructuredDataScript } from "@/components/structured-data-script";
 import { buildMarketingMetadata } from "@/lib/marketing-metadata";
+import { todayAtStudio } from "@/lib/public-inquiry";
 import { buildLocalBusinessStructuredData } from "@/lib/structured-data";
 
 export const metadata: Metadata = buildMarketingMetadata({
@@ -34,6 +35,20 @@ const processPoints = [
   },
 ];
 
+const inquiryErrors = new Map([
+  ["missing", "Please fill out your name, email, service, and project details."],
+  ["invalid", "We couldn’t submit your inquiry. Please check the form and try again."],
+  ["name", "Please check your name and include spaces between names."],
+  ["email", "Please enter a valid email address."],
+  ["venue", "Please include your wedding venue, city, or area."],
+  ["date", "Please enter a valid project date."],
+  ["wedding-date", "Please choose today or a future date for your wedding."],
+  ["details", "Please describe your project in a few words so we can help."],
+  ["too-many", "We’ve received several inquiries from this email. Please wait 15 minutes before sending another."],
+  ["smtp-missing", "Inquiry email is not configured yet. Please connect Resend so submissions can send properly."],
+  ["send-failed", "We couldn't send your inquiry email right now. Please try again."],
+]);
+
 export default async function ContactPage({
   searchParams,
 }: {
@@ -41,16 +56,7 @@ export default async function ContactPage({
 }) {
   const query = await searchParams;
   const successMessage = query.sent ? "Your inquiry was sent. We'll follow up with you shortly." : "";
-  const errorMessage =
-    query.error === "missing"
-      ? "Please fill out your name, email, service, and project details."
-      : query.error === "email"
-        ? "Please enter a valid email address."
-        : query.error === "smtp-missing"
-          ? "Inquiry email is not configured yet. Please connect Resend so submissions can send properly."
-          : query.error === "send-failed"
-            ? "We couldn't send your inquiry email right now. Please try again."
-        : "";
+  const errorMessage = inquiryErrors.get(query.error || "");
   const localBusinessStructuredData = buildLocalBusinessStructuredData({
     pagePath: "/contact",
     description:
@@ -154,7 +160,7 @@ export default async function ContactPage({
                 </div>
               ) : null}
 
-              <PublicContactForm />
+              <PublicContactForm today={todayAtStudio()} />
             </div>
           </div>
         </div>

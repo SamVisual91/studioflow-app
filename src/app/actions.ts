@@ -49,6 +49,7 @@ import {
   upsertInboundProjectReply as upsertInboundProjectActivityReply,
 } from "@/lib/project-activity";
 import { getProjectFileTemplate } from "@/lib/project-files";
+import { inquiryError, reserveInquirySlot } from "@/lib/public-inquiry";
 import { getProjectReplyAddress, stripProjectReplyToken, withProjectReplyToken } from "@/lib/reply-routing";
 import { canCreateProjects, getDefaultAppPath, normalizeUserRole, type UserRole } from "@/lib/roles";
 import { getStripe } from "@/lib/stripe";
@@ -1071,7 +1072,7 @@ export async function logoutAction() {
 export async function createPublicInquiryAction(formData: FormData) {
   const name = getString(formData, "name");
   const email = getString(formData, "email").toLowerCase();
-  const service = getString(formData, "service") || "Wedding";
+  const service = getString(formData, "service");
   const eventDate = getString(formData, "eventDate");
   const source = getString(formData, "source") || "Website";
   const notes = getString(formData, "notes");
@@ -1089,13 +1090,14 @@ export async function createPublicInquiryAction(formData: FormData) {
     .filter(Boolean)
     .filter((value, index, array) => array.indexOf(value) === index);
 
-  if (!name || !email || !service || !notes) {
-    redirect("/contact?error=missing");
-  }
+  const error = inquiryError({
+    name, email, service, eventDate, venueLocation, notes,
+    websiteUrl: getString(formData, "websiteUrl"),
+  });
+  if (error) redirect(`/contact?error=${error}`);
 
-  if (!email.includes("@")) {
-    redirect("/contact?error=email");
-  }
+  const db = getDb();
+  if (!reserveInquirySlot(db, email)) redirect("/contact?error=too-many");
 
   const extraDetails = [
     venueLocation ? `Venue location: ${venueLocation}` : "",
@@ -1120,38 +1122,37 @@ export async function createPublicInquiryAction(formData: FormData) {
     ...detailsBlock,
     "",
     "Project details:",
-    combinedNotes,
+    notes,
     "",
     "Reply directly to this email to respond to the inquiry sender.",
   ].join("\n");
   const html = `
     <div style="font-family: Arial, sans-serif; line-height: 1.7; color: #1f1b18;">
       <p style="margin: 0 0 8px; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: #8f6b39;">Website inquiry notification</p>
-      <h2 style="margin-bottom: 14px;">${subject}</h2>
-      <p><strong>Name:</strong> ${name}</p>
-      <p><strong>Email:</strong> ${email}</p>
-      <p><strong>Service:</strong> ${service}</p>
-      ${eventDateLine ? `<p><strong>Project date:</strong> ${eventDate}</p>` : ""}
-      ${budgetLine ? `<p><strong>Budget:</strong> ${budgetInput}</p>` : ""}
-      <p><strong>Source:</strong> ${source}</p>
+      <h2 style="margin-bottom: 14px;">${escapeEmailHtml(subject)}</h2>
+      <p><strong>Name:</strong> ${escapeEmailHtml(name)}</p>
+      <p><strong>Email:</strong> ${escapeEmailHtml(email)}</p>
+      <p><strong>Service:</strong> ${escapeEmailHtml(service)}</p>
+      ${eventDateLine ? `<p><strong>Project date:</strong> ${escapeEmailHtml(eventDate)}</p>` : ""}
+      ${budgetLine ? `<p><strong>Budget:</strong> ${escapeEmailHtml(budgetInput)}</p>` : ""}
+      <p><strong>Source:</strong> ${escapeEmailHtml(source)}</p>
       ${
         extraDetails.length
           ? `<div style="margin-top: 12px;">${extraDetails
-              .map((detail) => `<p style="margin: 0 0 8px;"><strong>${detail.split(":")[0]}:</strong> ${detail.split(":").slice(1).join(":").trim()}</p>`)
+              .map((detail) => `<p style="margin: 0 0 8px;"><strong>${detail.split(":")[0]}:</strong> ${escapeEmailHtml(detail.split(":").slice(1).join(":").trim())}</p>`)
               .join("")}</div>`
           : ""
       }
       <div style="margin-top: 18px;">
         <p><strong>Project details:</strong></p>
-        <p>${combinedNotes.replace(/\n/g, "<br />")}</p>
+        <p>${escapeEmailHtml(notes).replace(/\n/g, "<br />")}</p>
       </div>
       <p style="margin-top: 20px; font-size: 13px; color: #5c554e;">
-        Reply directly to this email to respond to ${name}.
+        Reply directly to this email to respond to ${escapeEmailHtml(name)}.
       </p>
     </div>
   `;
 
-  const db = getDb();
   const timestamp = new Date().toISOString();
   db.prepare(
     "INSERT INTO leads (id, name, service, stage, value, event_date, source, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
