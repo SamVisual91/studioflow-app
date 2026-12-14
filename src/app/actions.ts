@@ -23,7 +23,13 @@ import {
 } from "@/lib/contracts";
 import { hashPassword } from "@/lib/crypto";
 import { ensureDefaultPackagePresets, getDb } from "@/lib/db";
-import { ensureProjectDeliverablesTable } from "@/lib/deliverables";
+import {
+  ensureProjectDeliverablesTable,
+  getAlbumPricing,
+  getPhotoUploadPricing,
+  parsePhotoPrice,
+  setAlbumPrice,
+} from "@/lib/deliverables";
 import { currencyFormatter } from "@/lib/formatters";
 import { resolveProjectForInvoice } from "@/lib/invoice-project";
 import {
@@ -4351,6 +4357,59 @@ export async function createVideoPaywallCheckoutAction(formData: FormData) {
   redirect(session.url || `/video-paywall/${token}?error=payment-invalid`);
 }
 
+export async function createPhotoAlbumCheckoutAction(formData: FormData) {
+  const token = getString(formData, "portalToken");
+  const title = getString(formData, "albumTitle");
+  const db = getDb();
+  ensureProjectDeliverablesTable();
+  const project = db.prepare("SELECT id FROM projects WHERE public_portal_token = ? LIMIT 1")
+    .get(token) as { id: string } | undefined;
+  if (!token || !project || !title) redirect("/projects?error=payment-invalid");
+
+  const gallery = `/client-portal/${encodeURIComponent(token)}?tab=buy-videos`;
+  const invalid = `${gallery}&error=payment-invalid`;
+  const { price } = getAlbumPricing(db, project.id, title);
+  if (price <= 0 || price !== parsePhotoPrice(getString(formData, "albumPrice"))) redirect(invalid);
+
+  // Freeze the contents at checkout so later uploads can't be unlocked by an old session.
+  const photos = db.prepare(
+    `SELECT id FROM project_deliverables WHERE project_id = ? AND media_type = 'PHOTO'
+       AND COALESCE(NULLIF(album_title, ''), 'Final Gallery') = ?
+       AND access_type = 'PAID' AND COALESCE(purchased_at, '') = ''`
+  ).all(project.id, title);
+  if (!photos.length) redirect(gallery);
+
+  const origin = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  const amount = Math.round(price * 100);
+  let checkout;
+  try {
+    checkout = await getStripe().checkout.sessions.create({
+      mode: "payment",
+      success_url: `${origin}${gallery}&openAlbum=${encodeURIComponent(title)}&album_session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${origin}${gallery}&photo_canceled=1`,
+      metadata: { productType: "photo-album", projectId: project.id },
+      line_items: [{
+        quantity: 1,
+        price_data: {
+          currency: "usd",
+          unit_amount: amount,
+          product_data: { name: title, description: "Full photo album download" },
+        },
+      }],
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "STRIPE_NOT_CONFIGURED") {
+      redirect(`${gallery}&error=stripe-missing`);
+    }
+    redirect(invalid);
+  }
+  if (!checkout.url) redirect(invalid);
+  db.prepare(
+    "INSERT INTO photo_album_checkouts (session_id, project_id, album_title, amount_cents, photo_ids) VALUES (?, ?, ?, ?, ?)"
+  ).run(checkout.id, project.id, title, amount, JSON.stringify(photos.map((photo) => photo.id)));
+  redirect(checkout.url);
+}
+
 export async function createPhotoDeliverableCheckoutAction(formData: FormData) {
   const token = getString(formData, "photoToken");
   const returnPath = getString(formData, "returnPath");
@@ -4375,7 +4434,7 @@ export async function createPhotoDeliverableCheckoutAction(formData: FormData) {
     redirect(`${returnPath}${returnPath.includes("?") ? "&" : "?"}error=payment-invalid`);
   }
 
-  if (String(deliverable.access_type || "FREE") !== "PAID") {
+  if (String(deliverable.access_type || "FREE") !== "PAID" || Number(deliverable.price || 0) <= 0) {
     redirect(returnPath);
   }
 
@@ -5895,8 +5954,6 @@ export async function uploadProjectDeliverableAction(formData: FormData) {
   const albumSection = getString(formData, "albumSection");
   const albumDownloadUrl = getString(formData, "albumDownloadUrl");
   const accessType = getString(formData, "accessType").toUpperCase() === "PAID" ? "PAID" : "FREE";
-  const rawPrice = getString(formData, "price");
-  const photoPrice = rawPrice ? Number(rawPrice) : 0;
   const returnPath = getString(formData, "returnPath");
   const fallbackPath = projectId ? `/projects/${projectId}?tab=deliverables` : "/projects";
   const safeReturnPath = projectId && returnPath.startsWith(`/projects/${projectId}`)
@@ -5925,12 +5982,12 @@ export async function uploadProjectDeliverableAction(formData: FormData) {
     }
   }
 
-  if (mediaType === "PHOTO" && accessType === "PAID" && (!rawPrice || Number.isNaN(photoPrice) || photoPrice <= 0)) {
-    redirectWithStatus("error", "deliverable-price-invalid");
-  }
-
   const db = getDb();
   ensureProjectDeliverablesTable();
+  const pricing = mediaType === "PHOTO"
+    ? getPhotoUploadPricing(db, projectId, albumTitle, accessType, formData)
+    : { photoPrice: 0, albumPrice: 0 };
+  if (!pricing) return redirectWithStatus("error", "deliverable-price-invalid");
   const project = db
     .prepare("SELECT id, client FROM projects WHERE id = ? LIMIT 1")
     .get(projectId) as { id: string; client?: string } | undefined;
@@ -5977,13 +6034,14 @@ export async function uploadProjectDeliverableAction(formData: FormData) {
         albumSection,
         albumDownloadUrl,
         accessType,
-        accessType === "PAID" ? photoPrice : 0,
+        pricing.photoPrice,
         randomUUID(),
         timestamp,
         timestamp
       );
     }
 
+    setAlbumPrice(db, projectId, albumTitle, pricing.albumPrice);
     updateProjectRecentActivity(
       db,
       projectId,
@@ -6047,12 +6105,13 @@ export async function uploadProjectDeliverableAction(formData: FormData) {
     mediaType === "PHOTO" ? albumSection : "",
     mediaType === "PHOTO" ? albumDownloadUrl : "",
     mediaType === "PHOTO" ? accessType : "FREE",
-    mediaType === "PHOTO" && accessType === "PAID" ? photoPrice : 0,
+    pricing.photoPrice,
     mediaType === "PHOTO" ? randomUUID() : "",
     timestamp,
     timestamp
   );
 
+  if (mediaType === "PHOTO") setAlbumPrice(db, projectId, albumTitle, pricing.albumPrice);
   updateProjectRecentActivity(
     db,
     projectId,
@@ -6227,8 +6286,7 @@ export async function updateProjectDeliverableAction(formData: FormData) {
   const albumSection = getString(formData, "albumSection");
   const albumDownloadUrl = getString(formData, "albumDownloadUrl");
   const accessType = getString(formData, "accessType").toUpperCase() === "PAID" ? "PAID" : "FREE";
-  const rawPrice = getString(formData, "price");
-  const photoPrice = rawPrice ? Number(rawPrice) : 0;
+  const photoPrice = parsePhotoPrice(getString(formData, "price"));
   const thumbnail = getUploadFile(formData, "thumbnail");
 
   if (!projectId || !deliverableId) {
@@ -6291,13 +6349,14 @@ export async function updateProjectDeliverableAction(formData: FormData) {
     }
   }
 
-  if (deliverable.media_type === "PHOTO" && accessType === "PAID" && (!rawPrice || Number.isNaN(photoPrice) || photoPrice <= 0)) {
+  const albumPrice = deliverable.media_type === "PHOTO" ? getAlbumPricing(db, projectId, albumTitle).price : 0;
+  if (deliverable.media_type === "PHOTO" && accessType === "PAID" && (!Number.isFinite(photoPrice) || (!photoPrice && !albumPrice))) {
     redirect(`/projects/${projectId}/deliverables?error=deliverable-price-invalid`);
   }
 
   const timestamp = new Date().toISOString();
   db.prepare(
-    "UPDATE project_deliverables SET title = ?, caption = ?, file_path = ?, thumbnail_path = ?, album_title = ?, album_section = ?, album_download_url = ?, access_type = ?, price = ?, public_token = ?, updated_at = ? WHERE id = ? AND project_id = ?"
+    "UPDATE project_deliverables SET title = ?, caption = ?, file_path = ?, thumbnail_path = ?, album_title = ?, album_section = ?, album_download_url = ?, album_price = ?, access_type = ?, price = ?, public_token = ?, updated_at = ? WHERE id = ? AND project_id = ?"
   ).run(
     title,
     caption,
@@ -6306,6 +6365,7 @@ export async function updateProjectDeliverableAction(formData: FormData) {
     deliverable.media_type === "PHOTO" ? albumTitle || "Final Gallery" : "",
     deliverable.media_type === "PHOTO" ? albumSection : "",
     deliverable.media_type === "PHOTO" ? albumDownloadUrl : "",
+    albumPrice,
     deliverable.media_type === "PHOTO" ? accessType : "FREE",
     deliverable.media_type === "PHOTO" && accessType === "PAID" ? photoPrice : 0,
     deliverable.media_type === "PHOTO" ? publicToken : String(deliverable.public_token || ""),
@@ -6399,17 +6459,19 @@ export async function updateProjectPhotoAlbumAction(formData: FormData) {
 
   const db = getDb();
   ensureProjectDeliverablesTable();
-  const existing = db
-    .prepare(
-      "SELECT COUNT(*) as count FROM project_deliverables WHERE project_id = ? AND media_type = 'PHOTO' AND COALESCE(album_title, 'Final Gallery') = ?"
-    )
-    .get(projectId, albumTitle) as { count?: number } | undefined;
-
-  if (!existing?.count) {
+  const existing = getAlbumPricing(db, projectId, albumTitle);
+  if (!existing.photoCount) {
     redirect(`${returnPath}${returnPath.includes("?") ? "&" : "?"}error=deliverable-missing`);
   }
 
   const normalizedAlbumTitle = nextAlbumTitle || albumTitle;
+  const albumPrice = formData.has("albumPrice") ? parsePhotoPrice(getString(formData, "albumPrice")) : existing.price;
+  if (!Number.isFinite(albumPrice) || (!albumPrice && existing.albumOnlyCount)) {
+    redirect(`${returnPath}${returnPath.includes("?") ? "&" : "?"}error=deliverable-price-invalid`);
+  }
+  if (normalizedAlbumTitle !== albumTitle && getAlbumPricing(db, projectId, normalizedAlbumTitle).photoCount) {
+    redirect(`${returnPath}${returnPath.includes("?") ? "&" : "?"}error=album-title-taken`);
+  }
   const timestamp = new Date().toISOString();
   let nextCoverPath = "";
 
@@ -6421,12 +6483,14 @@ export async function updateProjectPhotoAlbumAction(formData: FormData) {
     `UPDATE project_deliverables
       SET album_title = ?,
           album_download_url = ?,
+          album_price = ?,
           album_cover_image = CASE WHEN ? != '' THEN ? ELSE album_cover_image END,
           updated_at = ?
-      WHERE project_id = ? AND media_type = 'PHOTO' AND COALESCE(album_title, 'Final Gallery') = ?`
+      WHERE project_id = ? AND media_type = 'PHOTO' AND COALESCE(NULLIF(album_title, ''), 'Final Gallery') = ?`
   ).run(
     normalizedAlbumTitle,
     downloadAllUrl,
+    albumPrice,
     nextCoverPath,
     nextCoverPath,
     timestamp,

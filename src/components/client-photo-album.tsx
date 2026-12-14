@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import {
+  createPhotoAlbumCheckoutAction,
   createPhotoDeliverableCheckoutAction,
   deleteProjectDeliverableAction,
   updatePhotoAlbumCategoriesAction,
@@ -21,6 +22,8 @@ type ClientPhoto = {
 };
 
 type ClientPhotoAlbumProps = {
+  albumPrice: number;
+  portalToken?: string;
   albumTitle: string;
   albumCover: string;
   downloadAllUrl: string;
@@ -54,6 +57,8 @@ function isPhotoUnlocked(photo: ClientPhoto) {
 }
 
 export function ClientPhotoAlbum({
+  albumPrice,
+  portalToken,
   albumTitle,
   albumCover,
   downloadAllUrl,
@@ -93,6 +98,7 @@ export function ClientPhotoAlbum({
       : photos.filter((photo) => photo.section === activeSection);
   const visibleUnlockedPhotos = visiblePhotos.filter(isPhotoUnlocked);
   const hasLockedPhotos = photos.some((photo) => !isPhotoUnlocked(photo));
+  const offerAlbum = hasLockedPhotos && albumPrice > 0;
 
   const togglePhoto = (id: string) => {
     const photo = photos.find((item) => item.id === id);
@@ -173,6 +179,9 @@ export function ClientPhotoAlbum({
               {photos.length} photo{photos.length === 1 ? "" : "s"} across {sections.length} categor
               {sections.length === 1 ? "y" : "ies"}.
             </p>
+            {offerAlbum ? (
+              <p className="mt-2 text-sm font-semibold text-white">Full album · {money.format(albumPrice)}</p>
+            ) : null}
             <span className="mt-4 inline-flex rounded-full bg-white px-4 py-2 text-sm font-semibold text-[#11100f] transition group-hover:bg-white/86">
               Open album
             </span>
@@ -182,7 +191,7 @@ export function ClientPhotoAlbum({
 
       {isOpen ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/72 px-4 py-6 backdrop-blur-md">
-          <section className="max-h-[92vh] w-full max-w-6xl overflow-hidden rounded-[1.8rem] border border-white/12 bg-[#11100f] text-white shadow-[0_30px_100px_rgba(0,0,0,0.45)]">
+          <section className="max-h-[92vh] w-full max-w-6xl overflow-y-auto rounded-[1.8rem] border border-white/12 bg-[#11100f] text-white shadow-[0_30px_100px_rgba(0,0,0,0.45)]">
             <div className="border-b border-white/10 bg-[#151312] p-5">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
@@ -234,6 +243,25 @@ export function ClientPhotoAlbum({
                   </button>
                 </div>
               </div>
+
+              {offerAlbum ? (
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.05] p-4">
+                  <div>
+                    <p className="font-semibold">Full album · {money.format(albumPrice)}</p>
+                    <p className="mt-1 text-sm text-white/65">Unlock all {photos.length} {photos.length === 1 ? "photo" : "photos"} across every section.</p>
+                  </div>
+                  {showPurchaseActions && portalToken ? (
+                    <form action={createPhotoAlbumCheckoutAction}>
+                      <input name="portalToken" type="hidden" value={portalToken} />
+                      <input name="albumTitle" type="hidden" value={albumTitle} />
+                      <input name="albumPrice" type="hidden" value={albumPrice} />
+                      <button className="rounded-full bg-[var(--accent)] px-5 py-3 text-sm font-semibold text-white transition hover:brightness-110">
+                        Buy full album
+                      </button>
+                    </form>
+                  ) : null}
+                </div>
+              ) : null}
 
               <div className="mt-5 flex flex-wrap gap-2">
                 {sectionNames.map((section) => (
@@ -290,7 +318,7 @@ export function ClientPhotoAlbum({
               ) : null}
             </div>
 
-            <div className="max-h-[62vh] overflow-y-auto p-5">
+            <div className="p-5">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {visiblePhotos.map((photo) => {
                   const unlocked = isPhotoUnlocked(photo);
@@ -401,7 +429,7 @@ export function ClientPhotoAlbum({
                           </span>
                         ) : (
                           <span className="absolute bottom-3 right-3 rounded-full border border-[rgba(207,114,79,0.28)] bg-[rgba(17,16,15,0.78)] px-3 py-2 text-[0.62rem] font-black uppercase tracking-[0.14em] text-white">
-                            {money.format(photo.price || 0)}
+                            {photo.price > 0 ? money.format(photo.price) : "Album only"}
                           </span>
                         )}
                       </button>
@@ -421,6 +449,8 @@ export function ClientPhotoAlbum({
                           >
                             Open full size
                           </a>
+                        ) : !photo.price ? (
+                          <p className="mt-3 text-sm text-white/70">Available with the full album.</p>
                         ) : showPurchaseActions ? (
                           <form action={createPhotoDeliverableCheckoutAction} className="mt-4 grid gap-3">
                             <input name="photoToken" type="hidden" value={photo.purchaseToken} />

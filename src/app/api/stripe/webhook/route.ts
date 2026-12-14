@@ -6,6 +6,7 @@ import {
   markInvoicePaymentPaid,
   updateInvoiceAutopaySetup,
 } from "@/lib/autopay";
+import { markPhotoAlbumPaid } from "@/lib/deliverables";
 import { recordInvoiceRefundToLedger } from "@/lib/ledger";
 import { getStripe, getStripeWebhookSecret, hasStripeConfig, hasStripeWebhookSecret } from "@/lib/stripe";
 import { markVideoPaywallPaid } from "@/lib/video-paywalls";
@@ -33,6 +34,7 @@ export async function POST(request: Request) {
   }
 
   switch (event.type) {
+    case "checkout.session.async_payment_succeeded":
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
       const mode = String(session.mode || "");
@@ -42,6 +44,18 @@ export async function POST(request: Request) {
       const paywallId = String(session.metadata?.paywallId || "");
       const projectId = String(session.metadata?.projectId || "");
       const productType = String(session.metadata?.productType || "");
+
+      if (productType === "photo-album") {
+        if (markPhotoAlbumPaid(session)) {
+          revalidatePath("/ledger");
+          revalidatePath("/overview");
+          revalidatePath(`/projects/${projectId}/deliverables`);
+        }
+        return NextResponse.json({ received: true });
+      }
+      if (event.type === "checkout.session.async_payment_succeeded") {
+        return NextResponse.json({ received: true });
+      }
 
       if (mode === "setup") {
         const setupIntentId = String(session.setup_intent || "");

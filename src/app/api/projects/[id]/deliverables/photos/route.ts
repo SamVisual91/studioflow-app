@@ -2,10 +2,16 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NextResponse } from "next/server";
+import sharp from "sharp";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { ensureProjectDeliverablesTable } from "@/lib/deliverables";
-import { getUploadPublicPath, getUploadStorageDir } from "@/lib/storage";
+import {
+  ensureProjectDeliverablesTable,
+  getPhotoUploadPricing,
+  isUploadedPhotoPath,
+  setAlbumPrice,
+} from "@/lib/deliverables";
+import { getUploadPublicPath, getUploadStorageDir, resolveUploadStoragePath } from "@/lib/storage";
 
 function getString(formData: FormData, key: string) {
   return String(formData.get(key) || "").trim();
@@ -55,6 +61,32 @@ async function saveProjectDeliverableFile(file: File) {
   return getUploadPublicPath("project-deliverables", "photo", fileName);
 }
 
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params;
+  const previewId = new URL(request.url).searchParams.get("preview");
+  if (!previewId) return new NextResponse(null, { status: 404 });
+
+  const photo = getDb().prepare(
+    "SELECT file_path FROM project_deliverables WHERE id = ? AND project_id = ? AND media_type = 'PHOTO'"
+  ).get(previewId, id) as { file_path: string } | undefined;
+  if (!photo || !isUploadedPhotoPath(photo.file_path)) {
+    return new NextResponse(null, { status: 404 });
+  }
+
+  try {
+    const preview = await sharp(resolveUploadStoragePath(photo.file_path))
+      .rotate()
+      .resize(640, 640, { fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 70 })
+      .toBuffer();
+    return new NextResponse(new Uint8Array(preview), {
+      headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=3600" },
+    });
+  } catch {
+    return new NextResponse(null, { status: 404 });
+  }
+}
+
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
@@ -81,8 +113,6 @@ export async function POST(
     const albumSection = getString(formData, "albumSection");
     const albumDownloadUrl = getString(formData, "albumDownloadUrl");
     const accessType = getString(formData, "accessType").toUpperCase() === "PAID" ? "PAID" : "FREE";
-    const rawPrice = getString(formData, "price");
-    const photoPrice = rawPrice ? Number(rawPrice) : 0;
 
     if (files.length === 0) {
       return NextResponse.json({ error: "Choose at least one photo." }, { status: 400 });
@@ -99,10 +129,6 @@ export async function POST(
       }
     }
 
-    if (accessType === "PAID" && (!rawPrice || Number.isNaN(photoPrice) || photoPrice <= 0)) {
-      return NextResponse.json({ error: "Enter a valid price per photo." }, { status: 400 });
-    }
-
     const db = getDb();
     ensureProjectDeliverablesTable();
     const project = db
@@ -111,6 +137,11 @@ export async function POST(
 
     if (!project) {
       return NextResponse.json({ error: "Project not found." }, { status: 404 });
+    }
+
+    const pricing = getPhotoUploadPricing(db, projectId, albumTitle, accessType, formData);
+    if (!pricing) {
+      return NextResponse.json({ error: "Enter a valid price per photo, for the whole album, or both." }, { status: 400 });
     }
 
     for (const file of files) {
@@ -140,13 +171,14 @@ export async function POST(
         albumSection,
         albumDownloadUrl,
         accessType,
-        accessType === "PAID" ? photoPrice : 0,
+        pricing.photoPrice,
         randomUUID(),
         timestamp,
         timestamp
       );
     }
 
+    setAlbumPrice(db, projectId, albumTitle, pricing.albumPrice);
     updateProjectRecentActivity(
       db,
       projectId,

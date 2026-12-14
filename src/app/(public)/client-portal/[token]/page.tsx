@@ -11,7 +11,12 @@ import { ClientPhotoAlbum } from "@/components/client-photo-album";
 import { MediaCarousel } from "@/components/media-carousel";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb, parseJsonList } from "@/lib/db";
-import { ensureProjectDeliverablesTable, markPhotoDeliverablePaid } from "@/lib/deliverables";
+import {
+  ensureProjectDeliverablesTable,
+  isUploadedPhotoPath,
+  markPhotoAlbumPaid,
+  markPhotoDeliverablePaid,
+} from "@/lib/deliverables";
 import { currencyFormatter, dateTime, shortDate } from "@/lib/formatters";
 import { getStripe } from "@/lib/stripe";
 import { ensureVideoPaywallsTable } from "@/lib/video-paywalls";
@@ -31,6 +36,7 @@ type Search = {
   editSummary?: string;
   openAlbum?: string;
   photo_session_id?: string;
+  album_session_id?: string;
   photo_token?: string;
   photo_canceled?: string;
   error?: string;
@@ -173,6 +179,15 @@ export default async function ClientPortalPage({
   const deliverableVideos = db
     .prepare("SELECT * FROM project_deliverables WHERE project_id = ? AND media_type = ? ORDER BY created_at DESC")
     .all(String(project.id), "VIDEO") as Array<Record<string, unknown>>;
+  let albumPaid = false;
+  if (query.album_session_id) {
+    try {
+      const session = await getStripe().checkout.sessions.retrieve(query.album_session_id);
+      albumPaid = session.metadata?.projectId === project.id && markPhotoAlbumPaid(session);
+    } catch {
+      // The webhook can still confirm payment if the session lookup is unavailable.
+    }
+  }
   if (query.photo_session_id && query.photo_token) {
     try {
       const stripe = getStripe();
@@ -200,6 +215,12 @@ export default async function ClientPortalPage({
   const deliverablePhotos = db
     .prepare("SELECT * FROM project_deliverables WHERE project_id = ? AND media_type = ? ORDER BY created_at DESC")
     .all(String(project.id), "PHOTO") as Array<Record<string, unknown>>;
+  // Keep original upload URLs out of both the photo grid and the fallback album cover.
+  for (const photo of deliverablePhotos) {
+    if (photo.access_type === "PAID" && !photo.purchased_at && isUploadedPhotoPath(String(photo.file_path))) {
+      photo.file_path = `/api/projects/${project.id}/deliverables/photos?preview=${photo.id}`;
+    }
+  }
   const galleryTitle = String(project.deliverables_gallery_title || `${String(project.client)} Video Library`);
   const galleryIntro = String(
     project.deliverables_gallery_intro ||
@@ -228,12 +249,14 @@ export default async function ClientPortalPage({
       return albums;
     }, new Map<string, Array<Record<string, unknown>>>())
   ).map(([title, photos]) => {
-    const downloadAllUrl = String(photos.find((photo) => photo.album_download_url)?.album_download_url || "");
+    const hasLockedPhotos = photos.some((photo) => photo.access_type === "PAID" && !photo.purchased_at);
+    const downloadAllUrl = hasLockedPhotos ? "" : String(photos.find((photo) => photo.album_download_url)?.album_download_url || "");
     const sections = new Set(photos.map((photo) => String(photo.album_section || "Gallery")));
 
     return {
       title,
       photos,
+      albumPrice: Number(photos.find((photo) => photo.album_price)?.album_price || 0),
       downloadAllUrl,
       sections: Array.from(sections),
       cover: String(photos.find((photo) => photo.album_cover_image)?.album_cover_image || photos[0]?.file_path || ""),
@@ -406,6 +429,13 @@ export default async function ClientPortalPage({
               ) : null}
               {query.summarySaved === "1" ? (
                 <Banner message="Project summary updated." tone="success" />
+              ) : null}
+              {query.album_session_id ? (
+                albumPaid ? (
+                  <Banner message="Album purchased. Your photos are ready to download." tone="success" />
+                ) : (
+                  <Banner message="Album payment hasn’t been confirmed yet. Refresh this page to check again." tone="warning" />
+                )
               ) : null}
               {query.photo_session_id && query.photo_token ? (
                 <Banner message="Photo purchase received. Your download is now unlocked." tone="success" />
@@ -985,6 +1015,8 @@ export default async function ClientPortalPage({
                             <div key={album.title} className="h-full">
                               <ClientPhotoAlbum
                                 albumCover={album.cover}
+                                albumPrice={album.albumPrice}
+                                portalToken={token}
                                 albumTitle={album.title}
                                 canEdit={canEditGallery}
                                 downloadAllUrl={album.downloadAllUrl}

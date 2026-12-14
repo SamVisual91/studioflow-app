@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type Stripe from "stripe";
 import { getDb } from "@/lib/db";
 import { createLedgerTransaction } from "@/lib/ledger";
 
@@ -15,6 +16,7 @@ export type ProjectDeliverable = {
   album_title: string | null;
   album_section: string | null;
   album_download_url: string | null;
+  album_price: number | null;
   access_type: "FREE" | "PAID" | null;
   price: number | null;
   public_token: string | null;
@@ -41,6 +43,7 @@ export function ensureProjectDeliverablesTable() {
       album_title TEXT,
       album_section TEXT,
       album_download_url TEXT,
+      album_price REAL,
       access_type TEXT,
       price REAL,
       public_token TEXT,
@@ -49,6 +52,15 @@ export function ensureProjectDeliverablesTable() {
       buyer_email TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS photo_album_checkouts (
+      session_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      album_title TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      photo_ids TEXT NOT NULL,
+      paid_at TEXT
     );
   `);
 
@@ -68,6 +80,7 @@ export function ensureProjectDeliverablesTable() {
     "album_title",
     "album_section",
     "album_download_url",
+    "album_price",
     "album_cover_image",
     "access_type",
     "price",
@@ -79,7 +92,7 @@ export function ensureProjectDeliverablesTable() {
     try {
       db.exec(
         `ALTER TABLE project_deliverables ADD COLUMN ${column} ${
-          column === "price" ? "REAL" : "TEXT"
+          column === "price" || column === "album_price" ? "REAL" : "TEXT"
         };`
       );
     } catch {
@@ -101,6 +114,51 @@ export function ensureProjectDeliverablesTable() {
       // Column already exists.
     }
   }
+}
+
+export function isUploadedPhotoPath(path: string) {
+  return /^\/(?:api\/)?uploads\/project-deliverables\/photo\/[^/\\]+$/.test(path);
+}
+
+export function parsePhotoPrice(raw: string) {
+  if (!raw) return 0;
+  if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw)) return NaN;
+  const price = Number(raw);
+  return price <= 999999.99 ? price : NaN;
+}
+
+export function getAlbumPricing(db: ReturnType<typeof getDb>, projectId: string, title: string) {
+  return db.prepare(
+    `SELECT COALESCE(MAX(album_price), 0) AS price,
+            COUNT(*) AS photoCount,
+            COUNT(*) FILTER (WHERE access_type = 'PAID' AND COALESCE(price, 0) = 0
+                             AND COALESCE(purchased_at, '') = '') AS albumOnlyCount
+       FROM project_deliverables
+      WHERE project_id = ? AND media_type = 'PHOTO'
+        AND COALESCE(NULLIF(album_title, ''), 'Final Gallery') = ?`
+  ).get(projectId, title || "Final Gallery") as { price: number; photoCount: number; albumOnlyCount: number };
+}
+
+export function getPhotoUploadPricing(
+  db: ReturnType<typeof getDb>, projectId: string, title: string, accessType: string, formData: FormData
+) {
+  const existing = getAlbumPricing(db, projectId, title);
+  if (accessType !== "PAID") return { photoPrice: 0, albumPrice: existing.price };
+  const photoPrice = parsePhotoPrice(String(formData.get("price") || "").trim());
+  const albumPrice = parsePhotoPrice(String(formData.get("albumPrice") || "").trim());
+  if (!Number.isFinite(photoPrice) || !Number.isFinite(albumPrice)) return null;
+  if (!photoPrice && !albumPrice && !existing.price) return null;
+  return { photoPrice, albumPrice: albumPrice || existing.price };
+}
+
+// Album settings live on every photo so deleting one photo never removes the offer.
+export function setAlbumPrice(db: ReturnType<typeof getDb>, projectId: string, title: string, price: number) {
+  db.prepare(
+    `UPDATE project_deliverables SET album_price = ?
+      WHERE project_id = ? AND media_type = 'PHOTO'
+        AND COALESCE(NULLIF(album_title, ''), 'Final Gallery') = ?
+        AND COALESCE(album_price, 0) != ?`
+  ).run(price, projectId, title || "Final Gallery", price);
 }
 
 export function markPhotoDeliverablePaid(input: {
@@ -154,9 +212,84 @@ export function markPhotoDeliverablePaid(input: {
     "UPDATE project_deliverables SET purchased_at = ?, buyer_email = ?, stripe_checkout_session_id = ?, updated_at = ? WHERE id = ?"
   ).run(timestamp, buyerEmail, sessionId, timestamp, deliverable.id);
 
+  recordPhotoPayment({
+    db, project, timestamp, buyerEmail, projectId: deliverable.project_id,
+    title: deliverable.title, price: Number(deliverable.price || 0),
+    sourceId: sessionId || deliverable.id, isAlbum: false,
+  });
+
+  return {
+    ...deliverable,
+    purchased_at: timestamp,
+    buyer_email: buyerEmail || null,
+    stripe_checkout_session_id: sessionId || null,
+  };
+}
+
+export function markPhotoAlbumPaid(session: Stripe.Checkout.Session) {
+  const projectId = session.metadata?.projectId;
+  if (!projectId || session.metadata?.productType !== "photo-album" ||
+      session.mode !== "payment" || session.payment_status !== "paid" || session.currency !== "usd") {
+    return false;
+  }
+
+  ensureProjectDeliverablesTable();
+  const db = getDb();
+  const checkout = db.prepare(
+    "SELECT * FROM photo_album_checkouts WHERE session_id = ? AND project_id = ?"
+  ).get(session.id, projectId) as {
+    album_title: string; amount_cents: number; photo_ids: string; paid_at: string | null;
+  } | undefined;
+  if (!checkout || checkout.amount_cents !== session.amount_total) return false;
+  if (checkout.paid_at) return true;
+
+  const project = db.prepare("SELECT id, client FROM projects WHERE id = ?").get(projectId) as
+    { id: string; client: string } | undefined;
+  const timestamp = new Date().toISOString();
+  const buyerEmail = session.customer_details?.email || session.customer_email || "";
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    // The portal return and the webhook can arrive in either order.
+    const result = db.prepare(
+      "UPDATE photo_album_checkouts SET paid_at = ? WHERE session_id = ? AND paid_at IS NULL"
+    ).run(timestamp, session.id);
+    if (result.changes) {
+      db.prepare(
+        `UPDATE project_deliverables
+            SET purchased_at = ?, buyer_email = ?, stripe_checkout_session_id = ?, updated_at = ?
+          WHERE project_id = ? AND media_type = 'PHOTO' AND access_type = 'PAID'
+            AND COALESCE(purchased_at, '') = '' AND id IN (SELECT value FROM json_each(?))`
+      ).run(timestamp, buyerEmail, session.id, timestamp, projectId, checkout.photo_ids);
+      recordPhotoPayment({
+        db, project, timestamp, buyerEmail, projectId, title: checkout.album_title,
+        price: checkout.amount_cents / 100, sourceId: session.id, isAlbum: true,
+      });
+    }
+    db.exec("COMMIT");
+    return true;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function recordPhotoPayment({
+  db, project, timestamp, buyerEmail, projectId, title, price, sourceId, isAlbum,
+}: {
+  db: ReturnType<typeof getDb>;
+  project: { id: string; client: string } | undefined;
+  timestamp: string;
+  buyerEmail: string;
+  projectId: string;
+  title: string;
+  price: number;
+  sourceId: string;
+  isAlbum: boolean;
+}) {
+  const label = isAlbum ? "Album purchase" : "Photo purchase";
   if (project?.id) {
     db.prepare("UPDATE projects SET recent_activity = ?, updated_at = ? WHERE id = ?").run(
-      `Photo purchase received on ${new Date(timestamp).toLocaleString("en-US", {
+      `${label} received on ${new Date(timestamp).toLocaleString("en-US", {
         month: "short",
         day: "numeric",
         hour: "numeric",
@@ -173,10 +306,10 @@ export function markPhotoDeliverablePaid(input: {
       project.client,
       project.id,
       "INBOUND",
-      "Photo purchase",
+      label,
       timestamp,
-      deliverable.title,
-      `Client purchased ${deliverable.title} for $${Number(deliverable.price || 0).toFixed(2)}.`,
+      title,
+      `Client purchased ${title} for $${price.toFixed(2)}.`,
       1,
       timestamp,
       timestamp
@@ -187,20 +320,13 @@ export function markPhotoDeliverablePaid(input: {
     transactionDate: timestamp,
     direction: "INCOME",
     category: "OTHER_INCOME",
-    amount: Number(deliverable.price || 0),
-    description: `Photo deliverable purchase: ${deliverable.title}`,
+    amount: price,
+    description: `${isAlbum ? "Photo album" : "Photo deliverable"} purchase: ${title}`,
     paymentMethod: "Stripe",
     counterparty: buyerEmail || project?.client || "",
-    projectId: deliverable.project_id,
-    sourceType: "PHOTO_DELIVERABLE_PAYMENT",
-    sourceId: sessionId || deliverable.id,
+    projectId,
+    sourceType: isAlbum ? "PHOTO_ALBUM_PAYMENT" : "PHOTO_DELIVERABLE_PAYMENT",
+    sourceId,
     taxCategory: "Gross receipts",
   });
-
-  return {
-    ...deliverable,
-    purchased_at: timestamp,
-    buyer_email: buyerEmail || null,
-    stripe_checkout_session_id: sessionId || null,
-  };
 }

@@ -9,16 +9,21 @@ export function ProjectPhotoDeliverableUploader({
   projectId,
   clientName,
   returnPath,
+  albumPrices,
 }: {
   projectId: string;
   clientName: string;
   returnPath: string;
+  albumPrices: Record<string, number>;
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [error, setError] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState("");
+  const [isPaid, setIsPaid] = useState(false);
+  const [albumTitle, setAlbumTitle] = useState("Final Gallery");
+  const existingPrice = albumPrices[albumTitle.trim() || "Final Gallery"];
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -41,6 +46,7 @@ export function ProjectPhotoDeliverableUploader({
     setIsUploading(true);
 
     try {
+      const batchFormData = new FormData(form);
       const chunks: File[][] = [];
 
       for (let index = 0; index < files.length; index += PHOTO_BATCH_SIZE) {
@@ -54,28 +60,7 @@ export function ProjectPhotoDeliverableUploader({
             : `Uploading batch ${batchIndex + 1} of ${chunks.length}...`
         );
 
-        const batchFormData = new FormData();
-        batchFormData.set("projectId", projectId);
-        batchFormData.set("title", String((form.elements.namedItem("title") as HTMLInputElement | null)?.value || ""));
-        batchFormData.set("caption", String((form.elements.namedItem("caption") as HTMLInputElement | null)?.value || ""));
-        batchFormData.set(
-          "albumTitle",
-          String((form.elements.namedItem("albumTitle") as HTMLInputElement | null)?.value || "")
-        );
-        batchFormData.set(
-          "albumSection",
-          String((form.elements.namedItem("albumSection") as HTMLInputElement | null)?.value || "")
-        );
-        batchFormData.set(
-          "albumDownloadUrl",
-          String((form.elements.namedItem("albumDownloadUrl") as HTMLInputElement | null)?.value || "")
-        );
-        batchFormData.set(
-          "accessType",
-          String((form.elements.namedItem("accessType") as HTMLSelectElement | null)?.value || "FREE")
-        );
-        batchFormData.set("price", String((form.elements.namedItem("price") as HTMLInputElement | null)?.value || ""));
-
+        batchFormData.delete("file");
         for (const file of chunk) {
           batchFormData.append("file", file);
         }
@@ -96,13 +81,14 @@ export function ProjectPhotoDeliverableUploader({
         }
       }
 
+      if (fileInput) fileInput.value = "";
       router.replace(`${returnPath}?deliverableUploaded=1`);
       router.refresh();
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : "Photo upload failed.");
+    } finally {
       setIsUploading(false);
       setUploadProgress("");
-      return;
     }
   }
 
@@ -157,6 +143,7 @@ export function ProjectPhotoDeliverableUploader({
                 className="rounded-xl border border-black/[0.08] bg-white px-4 py-3"
                 defaultValue="Final Gallery"
                 name="albumTitle"
+                onChange={(event) => setAlbumTitle(event.target.value)}
               />
             </label>
             <label className="grid gap-2 text-sm font-semibold">
@@ -192,25 +179,43 @@ export function ProjectPhotoDeliverableUploader({
                 className="rounded-xl border border-black/[0.08] bg-white px-4 py-3"
                 defaultValue="FREE"
                 name="accessType"
+                onChange={(event) => setIsPaid(event.target.value === "PAID")}
               >
                 <option value="FREE">Free / already paid</option>
                 <option value="PAID">Client must purchase</option>
               </select>
             </label>
-            <label className="grid gap-2 text-sm font-semibold">
-              Price per photo
-              <input
-                className="rounded-xl border border-black/[0.08] bg-white px-4 py-3"
-                defaultValue="0"
-                min="0"
-                name="price"
-                placeholder="0.00"
-                step="0.01"
-                type="number"
-              />
-            </label>
+            <fieldset className="grid min-w-0 gap-3 disabled:opacity-60" disabled={!isPaid}>
+              <label className="grid gap-2 text-sm font-semibold">
+                Price per photo ($)
+                <input
+                  className="min-w-0 rounded-xl border border-black/[0.08] bg-white px-4 py-3"
+                  min="0"
+                  max="999999.99"
+                  name="price"
+                  placeholder="0.00"
+                  step="0.01"
+                  type="number"
+                />
+              </label>
+              <label className="grid gap-2 text-sm font-semibold">
+                Price for the whole album ($)
+                <input
+                  className="min-w-0 rounded-xl border border-black/[0.08] bg-white px-4 py-3"
+                  min="0"
+                  max="999999.99"
+                  name="albumPrice"
+                  placeholder={existingPrice > 0 ? existingPrice.toFixed(2) : "0.00"}
+                  step="0.01"
+                  type="number"
+                />
+              </label>
+            </fieldset>
             <p className="text-xs leading-5 text-[var(--muted)]">
-              Keep the photo free if it is already included in the package. Switch it to paid when clients should purchase each image individually.
+              {isPaid
+                ? "Set either price or both. The album price covers every section of this album."
+                : "Choose “Client must purchase” to sell individual photos, the whole album, or both."}
+              {isPaid && existingPrice > 0 ? ` Leave the album price blank to keep $${existingPrice.toFixed(2)}.` : null}
             </p>
           </div>
           <label className="grid gap-2 text-sm font-semibold">

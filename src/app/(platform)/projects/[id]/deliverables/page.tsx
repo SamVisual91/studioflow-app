@@ -177,6 +177,8 @@ export default async function ProjectDeliverablesPage({
   ).map(([title, photos]) => ({
     title,
     photos,
+    albumPrice: photos.find((photo) => photo.album_price)?.album_price || 0,
+    requiresAlbumPrice: photos.some((photo) => photo.access_type === "PAID" && !photo.purchased_at && !photo.price),
     downloadAllUrl: String(photos.find((photo) => photo.album_download_url)?.album_download_url || ""),
     cover: String(photos.find((photo) => photo.album_cover_image)?.album_cover_image || photos[0]?.file_path || ""),
   }));
@@ -214,7 +216,9 @@ export default async function ProjectDeliverablesPage({
         : query.error === "deliverable-photo-type"
           ? "Choose an image file for the photo deliverable upload."
         : query.error === "deliverable-price-invalid"
-          ? "Add a price greater than 0 for paid photos."
+          ? "Set a price per photo or for the whole album. Album-only photos require an album price."
+        : query.error === "album-title-taken"
+          ? "An album with that name already exists in this project."
         : query.error === "deliverable-link-invalid"
             ? "Add a valid Synology share link that starts with http or https."
             : query.error === "deliverable-thumbnail-type"
@@ -387,6 +391,7 @@ export default async function ProjectDeliverablesPage({
             </form>
 
             <ProjectPhotoDeliverableUploader
+              albumPrices={Object.fromEntries(photoAlbums.map((album) => [album.title, album.albumPrice]))}
               clientName={project.client}
               projectId={project.id}
               returnPath={returnPath}
@@ -943,6 +948,7 @@ export default async function ProjectDeliverablesPage({
                     <div key={album.title} className="h-full">
                       <ClientPhotoAlbum
                         albumCover={album.cover}
+                        albumPrice={album.albumPrice}
                         albumTitle={album.title}
                         canEdit
                         downloadAllUrl={album.downloadAllUrl}
@@ -972,6 +978,25 @@ export default async function ProjectDeliverablesPage({
                                     defaultValue={album.title}
                                     name="nextAlbumTitle"
                                   />
+                                </label>
+                                <label className="grid gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-white/52">
+                                  Price for the whole album ($)
+                                  <input
+                                    className="rounded-xl border border-white/10 bg-white px-4 py-3 text-sm normal-case tracking-normal text-[#11100f]"
+                                    defaultValue={album.albumPrice || ""}
+                                    min={album.requiresAlbumPrice ? "0.01" : "0"}
+                                    max="999999.99"
+                                    name="albumPrice"
+                                    placeholder="0.00"
+                                    required={album.requiresAlbumPrice}
+                                    step="0.01"
+                                    type="number"
+                                  />
+                                  <span className="font-normal normal-case tracking-normal">
+                                    {album.requiresAlbumPrice
+                                      ? "Required because some photos are sold only with the album."
+                                      : "Clear to remove the album offer. Free photos stay free."}
+                                  </span>
                                 </label>
                                 <label className="grid gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-white/52">
                                   Download-all link
