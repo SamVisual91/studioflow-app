@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { byLatestEvent, formatLeadDate, formatNotificationTime } from "../src/lib/formatters.ts";
 import {
+  cancelWeddingSearch, requestWeddingSearch,
   ensureWeddingSearch, searchSources, setMatchStage, setSourceEnabled, syncWeddingSearch, weddingInbox,
 } from "../src/lib/wedding-search.ts";
 
@@ -21,6 +22,54 @@ function setup() {
     syncWeddingSearch(db, JSON.stringify({ checkedAt: time.toISOString(), sources, matches }), time);
   return { db, run };
 }
+
+test("Search Now queues one studio-wide request, rejects stale cancellation and respects paused sources", () => {
+  const { db } = setup();
+  const later = new Date(now.getTime() + 5000);
+  for (const source of searchSources(db)) setSourceEnabled(db, source.platform, false);
+  assert.equal(requestWeddingSearch(db, now), false);
+  setSourceEnabled(db, "Facebook", true);
+  assert.equal(requestWeddingSearch(db, now), true);
+  assert.equal(requestWeddingSearch(db, later), false);
+  assert.equal(weddingInbox(db, "New", now).request.requested_at, now.toISOString());
+  assert.equal(cancelWeddingSearch(db, now.toISOString()), true);
+  assert.equal(requestWeddingSearch(db, later), true);
+  assert.equal(cancelWeddingSearch(db, now.toISOString()), false);
+  assert.equal(weddingInbox(db, "New", now).request.requested_at, later.toISOString());
+});
+
+test("only a valid search started after the request can close it, and retries retain the added count", () => {
+  const { db, run } = setup();
+  const request = () => weddingInbox(db, "New", now).request;
+  const later = new Date(now.getTime() + 5000);
+  assert.equal(requestWeddingSearch(db, later), true);
+  const previous = JSON.stringify({ checkedAt: now.toISOString(), sources: statuses, matches: [] });
+  assert.equal(syncWeddingSearch(db, previous, later), 0);
+  assert.equal(request().completed_at, null);
+  assert.equal(run([{ ...post, verified: false }], statuses, later), null);
+  assert.equal(request().completed_at, null);
+  const valid = { ...post, posted: "2026-12-14" };
+  assert.equal(run([valid], statuses, later), 1);
+  assert.equal(run([valid], statuses, later), 0);
+  assert.equal(request().completed_at, later.toISOString());
+  assert.equal(request().outcome, "partial");
+  assert.equal(request().added, 1);
+  assert.equal(cancelWeddingSearch(db, later.toISOString()), false);
+});
+
+test("a failed check is distinct from a successful search with zero new matches", () => {
+  const { db, run } = setup();
+  const failed = { Facebook: "Unavailable", Instagram: "Sign-in required", TikTok: "Unavailable" };
+  requestWeddingSearch(db, now);
+  assert.equal(run([], failed), 0);
+  assert.equal(weddingInbox(db, "New", now).request.outcome, "unavailable");
+  const morning = new Date("2026-12-15T14:00:00Z");
+  assert.equal(requestWeddingSearch(db, morning), true);
+  assert.equal(run([], { ...statuses, TikTok: "Checked" }, morning), 0);
+  const { request } = weddingInbox(db, "New", morning);
+  assert.equal(request.outcome, "complete");
+  assert.equal(request.added, 0);
+});
 
 test("bad stored dates cannot break Leads and valid dates retain their calendar day", () => {
   assert.equal(formatLeadDate("2027-02-29"), "Date unavailable");

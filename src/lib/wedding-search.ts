@@ -12,6 +12,13 @@ export type SearchSource = {
   succeeded: string | null;
 };
 
+type SearchRequest = {
+  requested_at: string;
+  completed_at: string | null;
+  added: number | null;
+  outcome: "complete" | "partial" | "unavailable" | null;
+};
+
 type WeddingMatch = {
   id: string;
   platform: Platform;
@@ -40,7 +47,25 @@ export function ensureWeddingSearch(db: DatabaseSync) {
       stage TEXT NOT NULL DEFAULT 'New', created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS wedding_matches_stage ON wedding_matches(stage, posted DESC);
+    CREATE TABLE IF NOT EXISTS wedding_search_request (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      requested_at TEXT NOT NULL, completed_at TEXT, added INTEGER, outcome TEXT
+    );
   `);
+}
+
+// A single search covers the whole studio. Concurrent clicks share the pending request.
+export function requestWeddingSearch(db: DatabaseSync, now = new Date()) {
+  return db.prepare(`INSERT INTO wedding_search_request (id, requested_at)
+    SELECT 1, ? WHERE EXISTS (SELECT 1 FROM wedding_sources WHERE enabled = 1)
+    ON CONFLICT(id) DO UPDATE SET requested_at = excluded.requested_at,
+      completed_at = NULL, added = NULL, outcome = NULL
+    WHERE completed_at IS NOT NULL`).run(now.toISOString()).changes === 1;
+}
+
+export function cancelWeddingSearch(db: DatabaseSync, requestedAt: string) {
+  return db.prepare(`DELETE FROM wedding_search_request
+    WHERE id = 1 AND requested_at = ? AND completed_at IS NULL`).run(requestedAt).changes === 1;
 }
 
 export function searchSources(db: DatabaseSync) {
@@ -68,7 +93,8 @@ export function weddingInbox(db: DatabaseSync, filter: unknown, now = new Date()
   const matches = db.prepare(`SELECT * FROM wedding_matches WHERE stage = ?
     AND (stage <> 'New' OR wedding >= substr(?, 1, length(wedding)))
     ORDER BY posted DESC, created_at DESC`).all(stage, eastern.format(now)) as WeddingMatch[];
-  return { stage, matches, sources: searchSources(db) };
+  const request = db.prepare("SELECT * FROM wedding_search_request WHERE id = 1").get() as SearchRequest | undefined;
+  return { stage, matches, sources: searchSources(db), request };
 }
 
 function postLink(raw: string) {
@@ -167,6 +193,11 @@ export function syncWeddingSearch(db: DatabaseSync, input: string, now = new Dat
     const update = db.prepare(`UPDATE wedding_sources SET outcome = ?, attempted = ?,
       succeeded = CASE WHEN ? = 'Checked' THEN ? ELSE succeeded END WHERE platform = ? AND enabled = 1`);
     for (const source of sources) update.run(source.outcome, checkedAt, source.outcome, checkedAt, source.platform);
+    // A report for a search that started before the click cannot fulfill the request.
+    const outcome = sources.every(s => s.outcome === "Checked") ? "complete"
+      : sources.some(s => s.outcome === "Checked" || s.outcome === "Partial") ? "partial" : "unavailable";
+    db.prepare(`UPDATE wedding_search_request SET completed_at = ?, added = ?, outcome = ?
+      WHERE id = 1 AND completed_at IS NULL AND requested_at <= ?`).run(now.toISOString(), added, outcome, checkedAt);
     db.exec("COMMIT");
     return added;
   } catch (error) {

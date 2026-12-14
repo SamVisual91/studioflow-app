@@ -4,13 +4,29 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireBackOfficeAccess } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { ensureWeddingSearch, setMatchStage, setSourceEnabled, syncWeddingSearch } from "@/lib/wedding-search";
+import {
+  cancelWeddingSearch, ensureWeddingSearch, requestWeddingSearch,
+  setMatchStage, setSourceEnabled, syncWeddingSearch,
+} from "@/lib/wedding-search";
 
 async function searchDb() {
   await requireBackOfficeAccess();
   const db = getDb();
   ensureWeddingSearch(db);
   return db;
+}
+
+export async function requestSearchAction() {
+  const db = await searchDb();
+  requestWeddingSearch(db);
+  revalidatePath("/leads");
+  redirect("/leads?tab=search");
+}
+
+export async function cancelSearchAction(form: FormData) {
+  const db = await searchDb();
+  cancelWeddingSearch(db, String(form.get("requestedAt")));
+  revalidatePath("/leads");
 }
 
 export async function toggleSourceAction(form: FormData) {

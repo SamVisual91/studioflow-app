@@ -3,7 +3,9 @@ import { SectionHeader } from "@/components/dashboard-ui";
 import { getDb } from "@/lib/db";
 import { formatLeadDate } from "@/lib/formatters";
 import { ensureWeddingSearch, stages, weddingInbox, type SearchSource } from "@/lib/wedding-search";
-import { syncSearchAction, toggleSourceAction, updateMatchAction } from "./search-actions";
+import { cancelSearchAction, requestSearchAction, syncSearchAction, toggleSourceAction, updateMatchAction } from "./search-actions";
+import { ChatRequest, SearchButton } from "./search-request";
+import { WeddingReply } from "./wedding-reply";
 
 const eastern = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric",
@@ -55,7 +57,7 @@ function SourceCard({ source }: { source: SearchSource }) {
 export function WeddingSearch({ stage: filter, sync }: { stage: unknown; sync: unknown }) {
   const db = getDb();
   ensureWeddingSearch(db);
-  const { stage, matches, sources } = weddingInbox(db, filter);
+  const { stage, matches, sources, request } = weddingInbox(db, filter);
   const paused = sources.every(source => !source.enabled);
   const report = {
     checkedAt: new Date().toISOString(),
@@ -67,9 +69,53 @@ export function WeddingSearch({ stage: filter, sync }: { stage: unknown; sync: u
       <SectionHeader eyebrow="Leads" title="Wedding videography"
         copy="Requests for video coverage at upcoming weddings within 100 miles of Hickory, NC. Photo and video packages qualify when the couple needs both." />
       <section className="grid gap-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-lg font-semibold">{paused ? "Morning search paused" : "Daily search · 9 AM Eastern"}</h2>
-          <p className="text-sm text-[var(--muted)]">Keep the computer running Codex online and signed in to StudioFlow.</p>
+        <div className="grid gap-4 rounded-2xl border border-black/[0.07] bg-white/90 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="max-w-2xl">
+              <h2 className="text-lg font-semibold">{paused ? "Search paused" : "Daily search · 9 AM Eastern"}</h2>
+              <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
+                {paused ? "Resume at least one platform to search." :
+                  "Keep the computer running Codex online and signed in to StudioFlow."}
+              </p>
+              {!paused && (!request || request.completed_at) && (
+                <p className="text-sm leading-6 text-[var(--muted)]">
+                  Search Now queues a request. Send it in Codex chat to run before the next daily search.
+                </p>
+              )}
+            </div>
+            {request && !request.completed_at ? (
+              <form action={cancelSearchAction}>
+                <input type="hidden" name="requestedAt" value={request.requested_at} />
+                <button className="rounded-full border border-black/15 px-4 py-2 text-sm font-semibold hover:bg-black/5">
+                  Cancel request
+                </button>
+              </form>
+            ) : (
+              <form action={requestSearchAction}>
+                <SearchButton paused={paused} />
+              </form>
+            )}
+          </div>
+          {request && !request.completed_at && (
+            <div className="grid gap-3 border-t border-black/10 pt-4">
+              <p role="status" className="font-semibold text-[var(--forest)]">
+                Search queued · {eastern.format(new Date(request.requested_at))}
+              </p>
+              {!paused && <>
+                <p className="text-sm text-[var(--muted)]">
+                  Send this message in your StudioFlow Codex chat for immediate pickup, or wait for the next 9 AM search.
+                </p>
+                <ChatRequest />
+              </>}
+            </div>
+          )}
+          {request?.completed_at && (
+            <p role="status" className="border-t border-black/10 pt-3 text-sm text-[var(--muted)]">
+              Last requested search · {eastern.format(new Date(request.completed_at))} · {" "}
+              {request.outcome === "unavailable" ? "Couldn’t check any platforms. Review access below." :
+                `${request.added} new ${request.added === 1 ? "match" : "matches"}${request.outcome === "partial" ? " · Limited coverage" : ""}`}
+            </p>
+          )}
         </div>
         <div className="grid gap-3 xl:grid-cols-3">
           {sources.map(source => <SourceCard key={source.platform} source={source} />)}
@@ -107,8 +153,13 @@ export function WeddingSearch({ stage: filter, sync }: { stage: unknown; sync: u
             <p className="text-sm text-[var(--muted)]">{match.miles} mi from Hickory · {match.budget || "Budget unstated"}</p>
             <p className="max-w-3xl text-sm leading-6">{match.coverage}</p>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <a className="rounded-full bg-[var(--ink)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--forest)]"
-                href={match.url} target="_blank" rel="noopener noreferrer">View original post ↗</a>
+              <div className="flex flex-wrap items-center gap-3">
+                <WeddingReply contacted={stage === "Contacted"} target={{
+                  platform: match.platform, location: match.location, wedding: match.wedding, url: match.url,
+                }} />
+                <a className="text-sm font-semibold text-[var(--ink)] hover:underline"
+                  href={match.url} target="_blank" rel="noopener noreferrer">View original post ↗</a>
+              </div>
               <form action={updateMatchAction} className="flex flex-wrap items-center gap-2 text-sm">
                 <input type="hidden" name="id" value={match.id} />
                 <select className="rounded-full border border-black/10 px-3 py-2" name="stage" aria-label={"Status for " + match.location} defaultValue={stage}>
