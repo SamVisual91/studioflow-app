@@ -1,0 +1,85 @@
+{
+  "checkedAt": "2026-12-14T14:40:31.000Z",
+  "sources": {
+    "Facebook": "Partial",
+    "Web": "Partial"
+  },
+  "matches": [
+    {
+      "platform": "Facebook",
+      "company": "Charlotte marketing projects",
+      "title": "Freelance videographer for local businesses",
+      "service": "Videography",
+      "engagement": "Freelance",
+      "posted": "2026-12-08",
+      "location": "Charlotte, NC",
+      "miles": 45,
+      "budget": "",
+      "url": "https://www.facebook.com/groups/1668690410022542/posts/4610941845797369/",
+      "summary": "Film marketing and social content on a per-project basis with your own equipment. Raw footage is welcome. The poster requests a private message with a portfolio, rates and availability.",
+      "paid": true,
+      "verified": true
+    },
+    {
+      "platform": "Web",
+      "company": "UNC Asheville",
+      "title": "Campus brand film and program videos",
+      "service": "Videography",
+      "engagement": "RFP",
+      "posted": "2026-12-10",
+      "location": "Asheville, NC",
+      "miles": 69,
+      "budget": "",
+      "deadline": "2027-01-12",
+      "url": "https://evp.nc.gov/solicitations/details/?id=1147af73-daf4-f111-84eb-001dd80bcb64",
+      "summary": "Produce a university brand film, three program features, short ads and B-roll in early 2027. Register with North Carolina eVP and check RFP 64-833 for the submission time and any amendments. The listed opening date is later than the proposal deadline.",
+      "paid": true,
+      "verified": true
+    },
+    {
+      "platform": "Web",
+      "company": "Commercial HVAC filtration company",
+      "title": "B2B search and Google Ads campaign",
+      "service": "SEO",
+      "engagement": "Contract",
+      "posted": "2026-12-11",
+      "location": "U.S. remote",
+      "miles": null,
+      "budget": "$750–$1,000/month plus possible bonuses",
+      "url": "https://www.upwork.com/freelance-jobs/apply/SEO-Google-Ads-Specialist-B2B-Lead-Generation_~022131567774052869963/",
+      "summary": "Manage SEO, Google Ads and lead tracking in Monday.com. The initial 90-day contract starts in January 2027 and requires 20–25 hours per month. Apply through Upwork with relevant B2B results.",
+      "paid": true,
+      "verified": true
+    },
+    {
+      "platform": "Web",
+      "company": "Five Points Media",
+      "title": "Film production website redesign",
+      "service": "Web design",
+      "engagement": "Project",
+      "posted": "2026-12-09",
+      "location": "U.S. remote",
+      "miles": null,
+      "budget": "$900 fixed price",
+      "url": "https://www.upwork.com/freelance-jobs/apply/Web-Designer-Needed-Full-Redesign-for-Film-and-Video-Production-Company_~022130565768877564492/",
+      "summary": "Rebuild the production company’s website to showcase films, services and the team. The client wants to start immediately and launch in the new year. Submit a proposal through Upwork.",
+      "paid": true,
+      "verified": true
+    },
+    {
+      "platform": "Web",
+      "company": "U.S. business on Upwork",
+      "title": "Short-form social video editing",
+      "service": "Social media editing",
+      "engagement": "Project",
+      "posted": "2026-12-09",
+      "location": "U.S. remote",
+      "miles": null,
+      "budget": "$30 fixed price listed",
+      "url": "https://www.upwork.com/freelance-jobs/apply/Social-Media-Video-Editor-Reels-Short-Form-Content-Project-Based_~022130703833244219989/",
+      "summary": "Edit client footage for Instagram, Facebook, TikTok and YouTube Shorts. Send relevant examples through Upwork and confirm the scope covered by the listed price.",
+      "paid": true,
+      "verified": true
+    }
+  ]
+}

@@ -3,9 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { byLatestEvent, formatLeadDate, formatNotificationTime } from "../src/lib/formatters.ts";
 import {
-  cancelWeddingSearch, requestWeddingSearch,
-  ensureWeddingSearch, searchSources, setMatchStage, setSourceEnabled, syncWeddingSearch, weddingInbox,
-} from "../src/lib/wedding-search.ts";
+  cancelLeadSearch, requestLeadSearch,
+  ensureLeadSearch, searchSources, setMatchStage, setSourceEnabled, syncLeadSearch, weddingInbox,
+} from "../src/lib/lead-search.ts";
 
 const now = new Date("2026-12-14T14:00:00Z");
 const post = {
@@ -17,9 +17,9 @@ const statuses = { Facebook: "Checked", Instagram: "Checked", TikTok: "Sign-in r
 
 function setup() {
   const db = new DatabaseSync(":memory:");
-  ensureWeddingSearch(db);
+  ensureLeadSearch(db);
   const run = (matches, sources = statuses, time = now) =>
-    syncWeddingSearch(db, JSON.stringify({ checkedAt: time.toISOString(), sources, matches }), time);
+    syncLeadSearch(db, JSON.stringify({ checkedAt: time.toISOString(), sources, matches }), time);
   return { db, run };
 }
 
@@ -27,14 +27,14 @@ test("Search Now queues one studio-wide request, rejects stale cancellation and 
   const { db } = setup();
   const later = new Date(now.getTime() + 5000);
   for (const source of searchSources(db)) setSourceEnabled(db, source.platform, false);
-  assert.equal(requestWeddingSearch(db, now), false);
+  assert.equal(requestLeadSearch(db, now), false);
   setSourceEnabled(db, "Facebook", true);
-  assert.equal(requestWeddingSearch(db, now), true);
-  assert.equal(requestWeddingSearch(db, later), false);
+  assert.equal(requestLeadSearch(db, now), true);
+  assert.equal(requestLeadSearch(db, later), false);
   assert.equal(weddingInbox(db, "New", now).request.requested_at, now.toISOString());
-  assert.equal(cancelWeddingSearch(db, now.toISOString()), true);
-  assert.equal(requestWeddingSearch(db, later), true);
-  assert.equal(cancelWeddingSearch(db, now.toISOString()), false);
+  assert.equal(cancelLeadSearch(db, now.toISOString()), true);
+  assert.equal(requestLeadSearch(db, later), true);
+  assert.equal(cancelLeadSearch(db, now.toISOString()), false);
   assert.equal(weddingInbox(db, "New", now).request.requested_at, later.toISOString());
 });
 
@@ -42,9 +42,9 @@ test("only a valid search started after the request can close it, and retries re
   const { db, run } = setup();
   const request = () => weddingInbox(db, "New", now).request;
   const later = new Date(now.getTime() + 5000);
-  assert.equal(requestWeddingSearch(db, later), true);
+  assert.equal(requestLeadSearch(db, later), true);
   const previous = JSON.stringify({ checkedAt: now.toISOString(), sources: statuses, matches: [] });
-  assert.equal(syncWeddingSearch(db, previous, later), 0);
+  assert.equal(syncLeadSearch(db, previous, later), 0);
   assert.equal(request().completed_at, null);
   assert.equal(run([{ ...post, verified: false }], statuses, later), null);
   assert.equal(request().completed_at, null);
@@ -54,17 +54,17 @@ test("only a valid search started after the request can close it, and retries re
   assert.equal(request().completed_at, later.toISOString());
   assert.equal(request().outcome, "partial");
   assert.equal(request().added, 1);
-  assert.equal(cancelWeddingSearch(db, later.toISOString()), false);
+  assert.equal(cancelLeadSearch(db, later.toISOString()), false);
 });
 
 test("a failed check is distinct from a successful search with zero new matches", () => {
   const { db, run } = setup();
   const failed = { Facebook: "Unavailable", Instagram: "Sign-in required", TikTok: "Unavailable" };
-  requestWeddingSearch(db, now);
+  requestLeadSearch(db, now);
   assert.equal(run([], failed), 0);
   assert.equal(weddingInbox(db, "New", now).request.outcome, "unavailable");
   const morning = new Date("2026-12-15T14:00:00Z");
-  assert.equal(requestWeddingSearch(db, morning), true);
+  assert.equal(requestLeadSearch(db, morning), true);
   assert.equal(run([], { ...statuses, TikTok: "Checked" }, morning), 0);
   const { request } = weddingInbox(db, "New", morning);
   assert.equal(request.outcome, "complete");
@@ -95,7 +95,7 @@ test("direct links and duplicate cross-posts are normalized without resetting fo
   assert.equal(match.url, "https://www.facebook.com/groups/123/posts/456/");
   assert.equal(setMatchStage(db, match.id, "Dismissed"), true);
   assert.equal(setMatchStage(db, match.id, "Invalid"), false);
-  ensureWeddingSearch(db);
+  ensureLeadSearch(db);
   assert.equal(run([
     { ...post, url: "https://m.facebook.com/groups/example/permalink/456/", coverage: "New caption" },
     { ...post, url: "https://www.instagram.com/p/abc_123/" },
@@ -114,7 +114,7 @@ test("invalid results fail the entire report before advancing any search window"
     { wedding: "2027-02-29" }, { wedding: "2027-13" }, { miles: 100.1 }, { miles: -1 },
     { miles: null }, { location: "" }, { coverage: "" },
   ]) assert.equal(run([post, { ...post, ...invalid }]), null);
-  assert.equal(syncWeddingSearch(db, "{", now), null);
+  assert.equal(syncLeadSearch(db, "{", now), null);
   assert.ok(searchSources(db).every(source => !source.attempted));
   assert.equal(weddingInbox(db, "New", now).matches.length, 0);
 });

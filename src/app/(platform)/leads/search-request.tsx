@@ -18,9 +18,10 @@ export function SearchButton({ paused }: { paused: boolean }) {
   );
 }
 
-const message = "Run the queued StudioFlow wedding search now and save verified matches to Leads.";
-
-export function ChatRequest() {
+export function ChatRequest({ business }: { business: boolean }) {
+  const message = business
+    ? "Run the queued StudioFlow Business search now on Facebook and the web. Save verified paid videography, social media editing, web design and SEO projects within 100 miles of Hickory or open to U.S. remote providers. Exclude staff jobs and do not contact anyone."
+    : "Run the queued StudioFlow wedding search now and save verified matches to Leads.";
   const router = useRouter();
   const [status, setStatus] = useState<"idle" | "copied" | "manual">("idle");
 

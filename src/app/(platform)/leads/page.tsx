@@ -5,7 +5,7 @@ import { SectionHeader } from "@/components/dashboard-ui";
 import { requireBackOfficeAccess } from "@/lib/auth";
 import { getInquiries } from "@/lib/dashboard";
 import { byLatestEvent, currencyFormatter, formatLeadDate } from "@/lib/formatters";
-import { WeddingSearch } from "./wedding-search";
+import { LeadSearch } from "./lead-search";
 
 type Params = Record<string, string | string[] | undefined>;
 
@@ -16,23 +16,29 @@ export default async function LeadsPage({
 }) {
   const user = await requireBackOfficeAccess();
   const params = searchParams ? await searchParams : {};
-  const search = params.tab === "search";
+  const tab = params.tab === "business" || params.tab === "search" ? params.tab : "inquiries";
+  const tabs = [
+    ["inquiries", "Website inquiries", "/leads"],
+    ["search", "Wedding search", "/leads?tab=search"],
+    ["business", "Business search", "/leads?tab=business"],
+  ];
   return (
     <DashboardShell currentPath="/leads" user={user}>
       <section className="grid min-w-0 gap-6">
-        <nav aria-label="Leads" className="flex w-fit rounded-full border border-black/10 bg-white/80 p-1 text-sm font-semibold">
-          {["Website inquiries", "Wedding search"].map((label, index) => {
-            const active = search === (index === 1);
+        <nav aria-label="Leads" className="grid grid-cols-3 rounded-2xl border border-black/10 bg-white/80 p-1 text-xs font-semibold sm:flex sm:w-fit sm:rounded-full sm:text-sm">
+          {tabs.map(([id, label, href]) => {
+            const active = tab === id;
             return (
-              <Link key={label} href={index ? "/leads?tab=search" : "/leads"}
+              <Link key={id} href={href}
                 aria-current={active ? "page" : undefined}
-                className={`rounded-full px-4 py-2 text-center ${active ? "bg-[var(--ink)] text-white" : "text-[var(--muted)] hover:bg-black/5"}`}>
+                className={`grid place-items-center rounded-xl px-1 py-2 text-center sm:rounded-full sm:px-4 ${active ? "bg-[var(--ink)] text-white" : "text-[var(--muted)] hover:bg-black/5"}`}>
                 {label}
               </Link>
             );
           })}
         </nav>
-        {search ? <WeddingSearch stage={params.stage} sync={params.sync} /> : <Inquiries params={params} />}
+        {tab === "inquiries" ? <Inquiries params={params} /> :
+          <LeadSearch key={tab} kind={tab === "business" ? "business" : "wedding"} stage={params.stage} sync={params.sync} service={params.service} />}
       </section>
     </DashboardShell>
   );
