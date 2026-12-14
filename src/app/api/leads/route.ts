@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { parseLeadDate } from "@/lib/formatters";
 import { canAccessBackOffice } from "@/lib/roles";
 
 export async function GET() {
@@ -31,7 +32,7 @@ export async function POST(request: Request) {
   const eventDate = String(body.eventDate || "").trim();
   const value = Number(body.value || 0);
 
-  if (!name || !service || !source || !notes || !eventDate || Number.isNaN(value)) {
+  if (!name || !service || !source || !notes || !parseLeadDate(eventDate) || !Number.isFinite(value)) {
     return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
   }
 

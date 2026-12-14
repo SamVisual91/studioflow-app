@@ -1514,7 +1514,8 @@ export function getDb() {
 
 export function parseJsonList(value: string) {
   try {
-    return JSON.parse(value) as string[];
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? (parsed as string[]) : [];
   } catch {
     return [];
   }

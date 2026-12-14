@@ -1,21 +1,45 @@
+import Link from "next/link";
 import { deleteLeadAction } from "@/app/actions";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { SectionHeader } from "@/components/dashboard-ui";
-import { getDashboardPageData } from "@/lib/dashboard-page";
-import { currencyFormatter, dateTime } from "@/lib/formatters";
+import { requireBackOfficeAccess } from "@/lib/auth";
+import { getInquiries } from "@/lib/dashboard";
+import { byLatestEvent, currencyFormatter, formatLeadDate } from "@/lib/formatters";
+import { WeddingSearch } from "./wedding-search";
+
+type Params = Record<string, string | string[] | undefined>;
 
 export default async function LeadsPage({
   searchParams,
 }: {
-  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+  searchParams?: Promise<Params>;
 }) {
-  const { user, data } = await getDashboardPageData();
+  const user = await requireBackOfficeAccess();
   const params = searchParams ? await searchParams : {};
-  const leads = [...data.leads].sort((a, b) => {
-    const aTime = new Date(a.eventDate).getTime();
-    const bTime = new Date(b.eventDate).getTime();
-    return (Number.isNaN(bTime) ? 0 : bTime) - (Number.isNaN(aTime) ? 0 : aTime);
-  });
+  const search = params.tab === "search";
+  return (
+    <DashboardShell currentPath="/leads" user={user}>
+      <section className="grid min-w-0 gap-6">
+        <nav aria-label="Leads" className="flex w-fit rounded-full border border-black/10 bg-white/80 p-1 text-sm font-semibold">
+          {["Website inquiries", "Wedding search"].map((label, index) => {
+            const active = search === (index === 1);
+            return (
+              <Link key={label} href={index ? "/leads?tab=search" : "/leads"}
+                aria-current={active ? "page" : undefined}
+                className={`rounded-full px-4 py-2 text-center ${active ? "bg-[var(--ink)] text-white" : "text-[var(--muted)] hover:bg-black/5"}`}>
+                {label}
+              </Link>
+            );
+          })}
+        </nav>
+        {search ? <WeddingSearch stage={params.stage} sync={params.sync} /> : <Inquiries params={params} />}
+      </section>
+    </DashboardShell>
+  );
+}
+
+function Inquiries({ params }: { params: Params }) {
+  const leads = getInquiries().sort(byLatestEvent);
 
   const inquiryCount = leads.filter((lead) => lead.stage === "INQUIRY").length;
   const totalPipeline = leads.reduce((sum, lead) => sum + Number(lead.value || 0), 0);
@@ -28,16 +52,7 @@ export default async function LeadsPage({
         : "";
 
   return (
-    <DashboardShell
-      currentPath="/leads"
-      summary={{
-        weeklyRevenue: data.invoices.reduce((sum, invoice) => sum + invoice.amount, 0),
-        tasksDue: data.stats.tasksDue,
-        eventCount: data.schedule.length,
-      }}
-      user={user}
-    >
-      <section className="grid gap-7">
+      <section className="grid min-w-0 gap-7 [overflow-wrap:anywhere]">
         <SectionHeader
           eyebrow="Leads"
           title="Website inquiries"
@@ -110,7 +125,7 @@ export default async function LeadsPage({
                     <div className="grid gap-1 text-sm text-[var(--muted)] lg:text-right">
                       <p>
                         <span className="font-semibold text-[var(--ink)]">Event date:</span>{" "}
-                        {dateTime.format(new Date(lead.eventDate))}
+                        {formatLeadDate(lead.eventDate)}
                       </p>
                       <p>
                         <span className="font-semibold text-[var(--ink)]">Budget:</span>{" "}
@@ -139,6 +154,5 @@ export default async function LeadsPage({
           </div>
         </section>
       </section>
-    </DashboardShell>
   );
 }

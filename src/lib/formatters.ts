@@ -44,3 +44,30 @@ export function formatStoredShortDateWithYear(value: string) {
   const date = parseStoredDate(value);
   return date ? shortDateWithYear.format(date) : value;
 }
+
+export function parseLeadDate(value: string) {
+  // Some old inquiries contain just a day number. Date.parse treats "1" as January 2001.
+  const normalized = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(normalized)) return null;
+  const day = normalized.slice(0, 10);
+  const calendar = parseStoredDate(day);
+  if (!calendar || calendar.getDate() !== Number(day.slice(-2))) return null;
+  return normalized === day ? calendar : parseStoredDate(normalized);
+}
+
+export function byLatestEvent(a: { eventDate: string }, b: { eventDate: string }) {
+  const first = parseLeadDate(a.eventDate);
+  const second = parseLeadDate(b.eventDate);
+  if (!first || !second) return Number(!!second) - Number(!!first);
+  return second.getTime() - first.getTime();
+}
+
+export function formatLeadDate(value: string) {
+  const date = parseLeadDate(value);
+  return date ? shortDateWithYear.format(date) : "Date unavailable";
+}
+
+export function formatNotificationTime(value: string) {
+  const date = parseStoredDate(value);
+  return date ? dateTime.format(date) : "Time unavailable";
+}

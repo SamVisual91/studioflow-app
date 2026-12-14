@@ -29,10 +29,24 @@ const automationStatusLabels: Record<string, string> = {
   DRAFT: "Draft",
 };
 
+export function getInquiries() {
+  return getDb().prepare("SELECT * FROM leads ORDER BY event_date ASC").all().map((item) => ({
+    id: String(item.id),
+    name: String(item.name),
+    service: String(item.service),
+    stage: String(item.stage),
+    stageLabel: stageLabels[String(item.stage)] ?? String(item.stage),
+    value: Number(item.value),
+    eventDate: String(item.event_date),
+    source: String(item.source),
+    notes: String(item.notes),
+  }));
+}
+
 export async function getDashboardData() {
   const db = getDb();
 
-  const leads = db.prepare("SELECT * FROM leads ORDER BY event_date ASC").all() as Array<Record<string, unknown>>;
+  const leads = getInquiries();
   const clients = db.prepare("SELECT * FROM clients ORDER BY next_touchpoint ASC").all() as Array<Record<string, unknown>>;
   const proposals = db.prepare("SELECT * FROM proposals ORDER BY sent_date DESC").all() as Array<Record<string, unknown>>;
   const invoices = db.prepare("SELECT * FROM invoices ORDER BY due_date ASC").all() as Array<Record<string, unknown>>;
@@ -65,17 +79,7 @@ export async function getDashboardData() {
       tasksDue,
       responseRate,
     },
-    leads: leads.map((item) => ({
-      id: String(item.id),
-      name: String(item.name),
-      service: String(item.service),
-      stage: String(item.stage),
-      stageLabel: stageLabels[String(item.stage)],
-      value: Number(item.value),
-      eventDate: String(item.event_date),
-      source: String(item.source),
-      notes: String(item.notes),
-    })),
+    leads,
     clients: clients.map((item) => ({
       id: String(item.id),
       name: String(item.name),

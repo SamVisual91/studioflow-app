@@ -30,7 +30,7 @@ import {
   parsePhotoPrice,
   setAlbumPrice,
 } from "@/lib/deliverables";
-import { currencyFormatter } from "@/lib/formatters";
+import { currencyFormatter, parseLeadDate } from "@/lib/formatters";
 import { resolveProjectForInvoice } from "@/lib/invoice-project";
 import {
   createLedgerTransaction,
@@ -1169,6 +1169,7 @@ export async function createPublicInquiryAction(formData: FormData) {
     timestamp
   );
 
+  revalidatePath("/leads");
   revalidatePath("/overview");
   revalidatePath("/projects");
   revalidatePath("/crm");
@@ -1194,7 +1195,7 @@ export async function createPublicInquiryAction(formData: FormData) {
 }
 
 export async function deleteLeadAction(formData: FormData) {
-  await requireUser();
+  await requireBackOfficeAccess();
 
   const leadId = getString(formData, "leadId");
 
@@ -1462,7 +1463,7 @@ export async function createLeadAction(formData: FormData) {
   const eventDate = getString(formData, "eventDate");
   const value = Number(getString(formData, "value"));
 
-  if (!name || !service || !source || !notes || !eventDate || Number.isNaN(value)) {
+  if (!name || !service || !source || !notes || !parseLeadDate(eventDate) || !Number.isFinite(value)) {
     redirect("/crm?error=lead-invalid");
   }
 
@@ -1485,6 +1486,7 @@ export async function createLeadAction(formData: FormData) {
 
   revalidatePath("/crm");
   revalidatePath("/overview");
+  revalidatePath("/leads");
   redirect("/crm");
 }
 

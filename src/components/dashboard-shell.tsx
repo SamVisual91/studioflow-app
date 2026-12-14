@@ -2,7 +2,7 @@ import Link from "next/link";
 import { logoutAction, openNotificationMessageAction } from "@/app/actions";
 import { DoubleChevronDownIcon } from "@/components/double-chevron-down-icon";
 import { getDb, parseJsonList } from "@/lib/db";
-import { currencyFormatter, dateTime } from "@/lib/formatters";
+import { currencyFormatter, formatNotificationTime } from "@/lib/formatters";
 import { type UserRole } from "@/lib/roles";
 
 const navItems = [
@@ -408,7 +408,7 @@ export function DashboardShell({ currentPath, user, summary: summaryOverride, ch
                             {notification.preview}
                           </p>
                           <p className="mt-2 text-[0.68rem] uppercase tracking-[0.16em] text-[var(--muted)]">
-                            {dateTime.format(new Date(notification.time))}
+                            {formatNotificationTime(notification.time)}
                           </p>
                           </button>
                         </form>

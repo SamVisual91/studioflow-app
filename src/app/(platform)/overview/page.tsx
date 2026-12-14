@@ -3,7 +3,7 @@ import { DashboardShell } from "@/components/dashboard-shell";
 import { getDb } from "@/lib/db";
 import { getDashboardPageData } from "@/lib/dashboard-page";
 import { getFollowUpProjects } from "@/lib/follow-ups";
-import { currencyFormatter, dateTime } from "@/lib/formatters";
+import { byLatestEvent, currencyFormatter, dateTime, formatLeadDate } from "@/lib/formatters";
 import { getLedgerData } from "@/lib/ledger";
 
 function isInCurrentMonth(dateValue: string, monthStart: Date, nextMonthStart: Date) {
@@ -281,13 +281,7 @@ export default async function HomePage() {
     },
   ];
 
-  const recentInquiries = [...data.leads]
-    .sort((a, b) => {
-      const aTime = new Date(a.eventDate).getTime();
-      const bTime = new Date(b.eventDate).getTime();
-      return (Number.isNaN(bTime) ? 0 : bTime) - (Number.isNaN(aTime) ? 0 : aTime);
-    })
-    .slice(0, 5);
+  const recentInquiries = [...data.leads].sort(byLatestEvent).slice(0, 5);
 
   return (
     <DashboardShell
@@ -544,7 +538,7 @@ export default async function HomePage() {
                         </span>
                       </div>
                       <p className="mt-3 text-sm text-[var(--muted)]">
-                        Event date {dateTime.format(new Date(lead.eventDate))}
+                        Event date {formatLeadDate(lead.eventDate)}
                       </p>
                       <p className="mt-2 line-clamp-2 text-sm leading-6 text-[var(--muted)]">{lead.notes}</p>
                     </Link>
