@@ -9,7 +9,7 @@ import {
 import launchReport from "@/lib/business-launch.json";
 import { cancelSearchAction, requestSearchAction, syncSearchAction, toggleSourceAction, updateMatchAction } from "./search-actions";
 import { ChatRequest, SearchButton } from "./search-request";
-import { WeddingReply } from "./wedding-reply";
+import { LeadReply } from "./lead-reply";
 
 const eastern = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric",
@@ -219,10 +219,13 @@ export function LeadSearch({ kind, stage: filter, sync, service }: {
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
-                {"wedding" in match && <WeddingReply contacted={stage === "Contacted"} target={{
+                <LeadReply contacted={stage === "Contacted"} target={"wedding" in match ? {
                   platform: match.platform, location: match.location, wedding: match.wedding, url: match.url,
-                }} />}
-                <a className={business ? "rounded-full bg-[var(--forest)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--ink)]" : "text-sm font-semibold text-[var(--ink)] hover:underline"}
+                } : {
+                  platform: match.platform, location: match.location, url: match.url, service: match.service,
+                  engagement: match.engagement, title: match.title, summary: match.summary,
+                }} />
+                <a className="text-sm font-semibold text-[var(--ink)] hover:underline"
                   href={match.url} target="_blank" rel="noopener noreferrer">
                   {match.platform === "Web" ? "View opportunity" : "View original post"} ↗
                 </a>
