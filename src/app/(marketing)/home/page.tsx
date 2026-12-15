@@ -59,33 +59,6 @@ const trustedByLogos = [
   },
 ];
 
-const featuredServicePaths = [
-  {
-    eyebrow: "Wedding Videography",
-    title: "Cinematic wedding films for couples in Hickory and across North Carolina.",
-    description:
-      "Explore the main wedding videography page for films, service-area details, and answers couples usually want before they inquire.",
-    href: "/wedding-videography",
-    cta: "View Wedding Videography",
-  },
-  {
-    eyebrow: "Wedding Photography",
-    title: "Editorial wedding photography with polished galleries and honest moments.",
-    description:
-      "See the dedicated wedding photography page for portrait work, galleries, and booking information tailored to couples.",
-    href: "/wedding-photography",
-    cta: "View Wedding Photography",
-  },
-  {
-    eyebrow: "Business Marketing",
-    title: "Brand video, commercial photography, and marketing support for growing businesses.",
-    description:
-      "Visit the business marketing page for content strategy, commercial creative services, and brand support details.",
-    href: "/business",
-    cta: "View Business Marketing",
-  },
-];
-
 const homeReviewHighlights = featuredWeddingTestimonials.slice(0, 3);
 
 export default function HomePage() {
@@ -164,36 +137,6 @@ export default function HomePage() {
           </div>
 
           <div className="border-t border-white/8 pt-12">
-            <div className="max-w-4xl">
-              <p className="text-sm font-semibold uppercase tracking-[0.3em] text-white/48">Explore Services</p>
-              <h2 className="mt-4 text-balance font-display text-4xl leading-[0.98] text-white sm:text-5xl">
-                Start with the service that fits what you actually need.
-              </h2>
-              <p className="mt-4 max-w-3xl text-base leading-8 text-white/68">
-                Whether you are looking for a wedding videographer in Hickory, wedding photography in North Carolina,
-                or business marketing content for your brand, these pages give you the clearest path into the right
-                work.
-              </p>
-            </div>
-
-            <div className="mt-10 grid gap-5 lg:grid-cols-3">
-              {featuredServicePaths.map((item) => (
-                <article className="border border-white/10 bg-[#101010] px-7 py-8" key={item.href}>
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.34em] text-[#d7b892]/72">{item.eyebrow}</p>
-                  <h3 className="mt-4 text-3xl font-semibold text-white">{item.title}</h3>
-                  <p className="mt-5 text-base leading-8 text-white/70">{item.description}</p>
-                  <Link
-                    className="mt-6 inline-flex items-center justify-center border border-white/14 bg-white/[0.04] px-5 py-3 text-xs font-semibold uppercase tracking-[0.24em] text-white transition hover:bg-white/[0.08]"
-                    href={item.href}
-                  >
-                    {item.cta}
-                  </Link>
-                </article>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-14 border-t border-white/8 pt-12">
             <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
               <div className="max-w-4xl">
                 <p className="text-sm font-semibold uppercase tracking-[0.3em] text-white/48">Client Trust</p>
@@ -289,11 +232,12 @@ export default function HomePage() {
       <section className="bg-[#141414] pb-20">
         <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
           <div className="border-t border-white/8 pt-12 text-center text-white/88">
-            <p className="mx-auto max-w-5xl text-lg leading-10 sm:text-[1.28rem]">
-              At Sam Visual, we create cinematic content that helps brands, venues, events, and personal stories feel
-              elevated, intentional, and worth remembering. Based in Hickory, North Carolina, we produce promotional
-              films, branded campaigns, social media content, portraits, and story-driven visuals designed to connect
-              with real people and leave a strong first impression.
+            <p className="mx-auto max-w-5xl text-lg leading-10 sm:text-[1.28rem] [&_a]:underline [&_a]:decoration-[#d7b892] [&_a]:underline-offset-4 [&_a:hover]:text-[#d7b892]">
+              Based in Hickory, North Carolina, Sam Visual offers{" "}
+              <Link href="/wedding-videography">wedding videography</Link> and{" "}
+              <Link href="/wedding-photography">wedding photography</Link> for couples across the state. Our{" "}
+              <Link href="/business">business marketing</Link> work includes brand films, commercial photography,
+              and social media content.
             </p>
             <p className="mx-auto mt-10 max-w-5xl text-lg leading-10 sm:text-[1.28rem]">
               Our work is built around visual storytelling that feels polished without losing authenticity. Whether you
