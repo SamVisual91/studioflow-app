@@ -11,10 +11,6 @@ import {
   buildOrganizationStructuredData,
 } from "@/lib/structured-data";
 import { publicWorkSections } from "@/lib/public-work";
-import {
-  featuredWeddingTestimonials,
-  weddingTestimonials,
-} from "@/lib/wedding-testimonials";
 
 export const metadata: Metadata = buildMarketingMetadata({
   title: "Wedding Videographer and Brand Marketing in Hickory, North Carolina",
@@ -59,24 +55,13 @@ const trustedByLogos = [
   },
 ];
 
-const homeReviewHighlights = featuredWeddingTestimonials.slice(0, 3);
-
 export default function HomePage() {
   const organizationStructuredData = buildOrganizationStructuredData();
   const localBusinessStructuredData = buildLocalBusinessStructuredData({
-    aggregateRating: {
-      ratingValue: 5,
-      reviewCount: weddingTestimonials.length,
-    },
     pagePath: "/home",
     imagePath: "/brand/lake-hickory-haunts-horror-entrance.png",
     description:
       "Sam Visual is a Hickory, North Carolina studio creating wedding films, brand videos, commercial photography, and marketing content for couples and businesses.",
-    reviews: featuredWeddingTestimonials.map((item) => ({
-      author: item.author,
-      rating: item.rating,
-      reviewBody: item.quote,
-    })),
     serviceTypes: [
       "Wedding videography",
       "Wedding photography",
@@ -136,56 +121,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="border-t border-white/8 pt-12">
-            <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-              <div className="max-w-4xl">
-                <p className="text-sm font-semibold uppercase tracking-[0.3em] text-white/48">Client Trust</p>
-                <h2 className="mt-4 text-balance font-display text-4xl leading-[0.98] text-white sm:text-5xl">
-                  Five-star feedback from couples who wanted the work to feel as good as the day itself.
-                </h2>
-                <p className="mt-4 max-w-3xl text-base leading-8 text-white/68">
-                  The wedding side of Sam Visual is built around calm direction, strong communication, and films that
-                  still feel meaningful long after the day is over.
-                </p>
-              </div>
-              <div className="flex items-center gap-3 border border-[#d7b892]/26 bg-[#d7b892]/8 px-5 py-4 text-white">
-                <span className="text-3xl font-semibold">5.0</span>
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.32em] text-[#d7b892]/82">Wedding Reviews</p>
-                  <p className="mt-1 text-sm text-white/72">{weddingTestimonials.length} five-star reviews</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-10 grid gap-5 lg:grid-cols-3">
-              {homeReviewHighlights.map((item) => (
-                <article className="border border-white/10 bg-[#101010] px-7 py-8" key={`home-review-${item.author}`}>
-                  <p className="text-xs font-semibold uppercase tracking-[0.28em] text-[#d7b892]/74">
-                    5-star review | {item.source}
-                  </p>
-                  <p className="mt-5 text-base leading-8 text-white/76">&ldquo;{item.quote}&rdquo;</p>
-                  <p className="mt-6 text-sm font-semibold uppercase tracking-[0.18em] text-white/68">{item.author}</p>
-                </article>
-              ))}
-            </div>
-
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link
-                className="bg-[#d7b892] px-6 py-3 text-sm font-semibold uppercase tracking-[0.18em] text-[#141414] transition hover:brightness-110"
-                href="/wedding-videography"
-              >
-                Explore Wedding Videography
-              </Link>
-              <Link
-                className="border border-white/14 bg-white/[0.04] px-6 py-3 text-sm font-semibold uppercase tracking-[0.18em] text-white transition hover:bg-white/[0.08]"
-                href="/contact"
-              >
-                Start Your Inquiry
-              </Link>
-            </div>
-          </div>
-
-          <div className="space-y-14">
+          <div className="space-y-14 border-t border-white/8 pt-12">
             {publicWorkSections.map((section) => (
               <div key={section.heading}>
                 <div className="mb-6">
