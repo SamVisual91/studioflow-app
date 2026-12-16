@@ -14,6 +14,7 @@ import {
 } from "@/app/actions";
 import { ClientPortalHeroEditor } from "@/components/client-portal-hero-editor";
 import { MediaCarousel } from "@/components/media-carousel";
+import { galleryPhoto } from "@/lib/gallery-photos";
 import { ClientPhotoAlbum } from "@/components/client-photo-album";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { MediaGalleryBannerEditor } from "@/components/media-gallery-banner-editor";
@@ -180,7 +181,7 @@ export default async function ProjectDeliverablesPage({
     albumPrice: photos.find((photo) => photo.album_price)?.album_price || 0,
     requiresAlbumPrice: photos.some((photo) => photo.access_type === "PAID" && !photo.purchased_at && !photo.price),
     downloadAllUrl: String(photos.find((photo) => photo.album_download_url)?.album_download_url || ""),
-    cover: String(photos.find((photo) => photo.album_cover_image)?.album_cover_image || photos[0]?.file_path || ""),
+    cover: String(photos.find((photo) => photo.album_cover_image)?.album_cover_image || galleryPhoto(photos[0], project.id).previewUrl),
   }));
   const photoAlbumCount = photoAlbums.length;
   const successMessage = query.deliverableUploaded
@@ -952,18 +953,7 @@ export default async function ProjectDeliverablesPage({
                         albumTitle={album.title}
                         canEdit
                         downloadAllUrl={album.downloadAllUrl}
-                        photos={album.photos.map((photo) => ({
-                          id: String(photo.id),
-                          title: String(photo.title),
-                          caption: String(photo.caption || ""),
-                          filePath: String(photo.file_path),
-                          section: String(photo.album_section || "All"),
-                          accessType:
-                            String(photo.access_type || "FREE").toUpperCase() === "PAID" ? "PAID" : "FREE",
-                          price: Number(photo.price || 0),
-                          purchasedAt: String(photo.purchased_at || ""),
-                          purchaseToken: String(photo.public_token || ""),
-                        }))}
+                        photos={album.photos.map(photo => galleryPhoto(photo, project.id))}
                         previewActions={
                           <>
                             <EditActionPopover id={`edit-album-${album.title.replace(/[^a-zA-Z0-9_-]/g, "-")}`} label={`Edit ${album.title} gallery`}>
@@ -1104,21 +1094,21 @@ export default async function ProjectDeliverablesPage({
                   ) : (
                     <div
                       className="aspect-[4/3] bg-cover bg-center transition duration-500 group-hover:scale-[1.02]"
-                      style={{ backgroundImage: `url(${deliverable.file_path})` }}
+                      style={{ backgroundImage: `url(${galleryPhoto(deliverable, project.id).previewUrl})` }}
                     />
                   )}
                   <div className="p-5">
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <p className="text-xs uppercase tracking-[0.22em] text-[var(--muted)]">
-                          {deliverable.source_type === "SYNOLOGY" ? "Synology video" : deliverable.media_type === "VIDEO" ? "Video" : "Photo"}
+                          {deliverable.source_type === "SYNOLOGY" ? (deliverable.media_type === "PHOTO" ? "Synology preview" : "Synology video") : deliverable.media_type === "VIDEO" ? "Video" : "Photo"}
                         </p>
                         <h3 className="mt-2 text-lg font-semibold leading-6">{deliverable.title}</h3>
                       </div>
                       <div className="flex items-center gap-2">
                         <Link
                           className="rounded-full border border-black/[0.08] bg-[rgba(247,241,232,0.72)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)] transition hover:bg-black/[0.03]"
-                          href={deliverable.file_path}
+                          href={deliverable.media_type === "PHOTO" ? galleryPhoto(deliverable, project.id).previewUrl : deliverable.file_path}
                           target="_blank"
                         >
                           Open

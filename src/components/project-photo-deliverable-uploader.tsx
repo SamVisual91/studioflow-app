@@ -2,8 +2,37 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { validOriginalLink } from "@/lib/gallery-photos";
 
-const PHOTO_BATCH_SIZE = 3;
+async function makePreview(file: File) {
+  const image = new Image();
+  const url = URL.createObjectURL(file);
+  try {
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, 1440 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error();
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const jpeg = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(), "image/jpeg", 0.86)
+    );
+    return new File([jpeg], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch {
+    throw new Error("Could not create a preview. Try exporting this file as a JPEG.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function storageSize(bytes: number) {
+  return bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
 
 export function ProjectPhotoDeliverableUploader({
   projectId,
@@ -18,10 +47,14 @@ export function ProjectPhotoDeliverableUploader({
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
+  const [synology, setSynology] = useState(true);
+  const [selection, setSelection] = useState<File[]>([]);
+  const [stored, setStored] = useState("");
+  const session = useRef({ ids: [] as string[], next: 0, bytes: 0 });
   const [error, setError] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState("");
-  const [isPaid, setIsPaid] = useState(false);
+  const [isPaid, setIsPaid] = useState(true);
   const [albumTitle, setAlbumTitle] = useState("Final Gallery");
   const existingPrice = albumPrices[albumTitle.trim() || "Final Gallery"];
 
@@ -42,50 +75,50 @@ export function ProjectPhotoDeliverableUploader({
       return;
     }
 
+    const data = new FormData(form);
+    data.delete("file");
+    const folder = String(data.get("albumDownloadUrl") || "").trim();
+    if (synology && !validOriginalLink(folder)) {
+      setError("Enter an HTTPS share link for the original album on Synology.");
+      return;
+    }
     setError("");
+    setStored("");
     setIsUploading(true);
-
+    const batch = session.current;
     try {
-      const batchFormData = new FormData(form);
-      const chunks: File[][] = [];
-
-      for (let index = 0; index < files.length; index += PHOTO_BATCH_SIZE) {
-        chunks.push(files.slice(index, index + PHOTO_BATCH_SIZE));
-      }
-
-      for (const [batchIndex, chunk] of chunks.entries()) {
-        setUploadProgress(
-          chunks.length === 1
-            ? `Uploading ${chunk.length} photo${chunk.length === 1 ? "" : "s"}...`
-            : `Uploading batch ${batchIndex + 1} of ${chunks.length}...`
-        );
-
-        batchFormData.delete("file");
-        for (const file of chunk) {
-          batchFormData.append("file", file);
-        }
-
+      while (batch.next < files.length) {
+        const i = batch.next;
+        const file = files[i];
+        setUploadProgress(`${synology ? "Creating preview" : "Uploading photo"} ${i+1} of ${files.length} · ${file.name}`);
+        const upload = synology ? await makePreview(file) : file;
+        data.set("file", upload);
+        data.set("offset", String(i));
+        data.set("uploadId", batch.ids[i]);
         const response = await fetch(`/api/projects/${projectId}/deliverables/photos`, {
           method: "POST",
-          body: batchFormData,
+          body: data,
         });
-
-        const payload = (await response.json().catch(() => ({}))) as { error?: string };
-
-        if (!response.ok) {
-          if (response.status === 413) {
-            throw new Error("These photos are still too large for one upload batch. Try smaller image files or upload fewer high-resolution photos at a time.");
-          }
-
-          throw new Error(payload.error || "Photo upload failed.");
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.ok || result.uploaded !== 1) {
+          if (response.status === 401 || response.redirected) throw new Error("Sign in to StudioFlow again and retry.");
+          throw new Error(result?.error || (response.status === 413
+            ? "The server rejected the file size. Try a smaller JPEG or Synology previews."
+            : "Upload interrupted. Retry to continue."));
         }
+        batch.next++;
+        batch.bytes += Number(result.storedBytes || 0);
       }
 
+      setStored(`${files.length} uploaded · ${storageSize(batch.bytes)} stored on the website`);
       if (fileInput) fileInput.value = "";
+      setSelection([]);
       router.replace(`${returnPath}?deliverableUploaded=1`);
       router.refresh();
     } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : "Photo upload failed.");
+      const message = uploadError instanceof Error ? uploadError.message : "Photo upload failed.";
+      setError(`${files[batch.next]?.name}: ${message} ${batch.next} of ${files.length} saved. Retry to resume with the remaining photos.`);
+      if (batch.next) router.refresh();
     } finally {
       setIsUploading(false);
       setUploadProgress("");
@@ -94,13 +127,13 @@ export function ProjectPhotoDeliverableUploader({
 
   return (
     <form
-      className="grid self-start gap-4 rounded-[1.5rem] border border-black/[0.08] bg-[rgba(247,241,232,0.62)] p-5"
+      className="grid min-w-0 self-start gap-4 rounded-[1.5rem] border border-black/[0.08] bg-[rgba(247,241,232,0.62)] p-5"
       encType="multipart/form-data"
       onSubmit={handleSubmit}
       ref={formRef}
     >
       <input name="projectId" type="hidden" value={projectId} />
-      <details className="group">
+      <details className="group min-w-0 [&_input]:min-w-0 [&_select]:min-w-0 [&_select]:w-full">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <span className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-black/[0.08] bg-white/85 text-[var(--forest)]">
@@ -121,7 +154,19 @@ export function ProjectPhotoDeliverableUploader({
             </svg>
           </span>
         </summary>
-        <div className="mt-4 grid gap-4">
+        <fieldset className="mt-4 grid min-w-0 gap-4 disabled:opacity-70" disabled={isUploading}>
+          <label className="grid gap-2 text-sm font-semibold">
+            Delivery method
+            <select className="rounded-xl border border-black/[0.08] bg-white px-4 py-3" name="delivery"
+              value={synology ? "SYNOLOGY" : "UPLOAD"} onChange={event => setSynology(event.target.value === "SYNOLOGY")}>
+              <option value="SYNOLOGY">Synology · whole album only</option>
+              <option value="UPLOAD">StudioFlow · individual photos or both</option>
+            </select>
+            <span className="text-xs font-normal leading-5 text-[var(--muted)]">
+              {synology ? "Previews are made on this device. Only a compressed copy (up to 256 KB per photo) is stored on the website. Keep the original files on Synology."
+                : "Store full-resolution originals on this website for individual downloads. Maximum 64 MB per photo."}
+            </span>
+          </label>
           <label className="grid gap-2 text-sm font-semibold">
             Title
             <input
@@ -134,7 +179,7 @@ export function ProjectPhotoDeliverableUploader({
             <div>
               <p className="text-xs uppercase tracking-[0.2em] text-[var(--muted)]">Album delivery</p>
               <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
-                Use albums for larger galleries so clients can open one collection, select photos, or download the full Synology folder.
+                Clients can enlarge watermarked previews. For paid albums, only a full-album purchase unlocks the folder. Use a separate Synology folder for each album.
               </p>
             </div>
             <label className="grid gap-2 text-sm font-semibold">
@@ -155,10 +200,11 @@ export function ProjectPhotoDeliverableUploader({
               />
             </label>
             <label className="grid gap-2 text-sm font-semibold">
-              Synology download-all link
+              Synology folder link {synology ? "(required)" : "(optional for the full album)"}
               <input
                 className="rounded-xl border border-black/[0.08] bg-white px-4 py-3"
                 name="albumDownloadUrl"
+                required={synology}
                 placeholder="https://your-synology-folder-share-link"
                 type="url"
               />
@@ -177,7 +223,7 @@ export function ProjectPhotoDeliverableUploader({
               Photo access
               <select
                 className="rounded-xl border border-black/[0.08] bg-white px-4 py-3"
-                defaultValue="FREE"
+                defaultValue="PAID"
                 name="accessType"
                 onChange={(event) => setIsPaid(event.target.value === "PAID")}
               >
@@ -186,7 +232,7 @@ export function ProjectPhotoDeliverableUploader({
               </select>
             </label>
             <fieldset className="grid min-w-0 gap-3 disabled:opacity-60" disabled={!isPaid}>
-              <label className="grid gap-2 text-sm font-semibold">
+              {!synology ? <label className="grid gap-2 text-sm font-semibold">
                 Price per photo ($)
                 <input
                   className="min-w-0 rounded-xl border border-black/[0.08] bg-white px-4 py-3"
@@ -197,7 +243,7 @@ export function ProjectPhotoDeliverableUploader({
                   step="0.01"
                   type="number"
                 />
-              </label>
+              </label> : null}
               <label className="grid gap-2 text-sm font-semibold">
                 Price for the whole album ($)
                 <input
@@ -205,6 +251,7 @@ export function ProjectPhotoDeliverableUploader({
                   min="0"
                   max="999999.99"
                   name="albumPrice"
+                  required={synology && !existingPrice}
                   placeholder={existingPrice > 0 ? existingPrice.toFixed(2) : "0.00"}
                   step="0.01"
                   type="number"
@@ -213,8 +260,8 @@ export function ProjectPhotoDeliverableUploader({
             </fieldset>
             <p className="text-xs leading-5 text-[var(--muted)]">
               {isPaid
-                ? "Set either price or both. The album price covers every section of this album."
-                : "Choose “Client must purchase” to sell individual photos, the whole album, or both."}
+                ? synology ? "Sell the full folder. To price individual photos, choose StudioFlow above." : "Set either price or both. The album price covers every section."
+                : "Clients will see unlocked photos immediately."}
               {isPaid && existingPrice > 0 ? ` Leave the album price blank to keep $${existingPrice.toFixed(2)}.` : null}
             </p>
           </div>
@@ -224,30 +271,38 @@ export function ProjectPhotoDeliverableUploader({
               accept="image/*"
               className="rounded-xl border border-black/[0.08] bg-white px-4 py-3 text-sm"
               name="file"
+              onChange={event => {
+                const files = Array.from(event.target.files || []);
+                session.current = { ids: files.map(() => crypto.randomUUID()), next: 0, bytes: 0 };
+                setSelection(files);
+                setError("");
+                setStored("");
+              }}
               multiple
               type="file"
             />
             <span className="text-xs font-normal leading-5 text-[var(--muted)]">
-              Larger uploads are sent in smaller batches automatically so the page stays stable.
+              {selection.length ? `${selection.length} selected · Website storage: ${synology ? "up to " + storageSize(selection.length * 256 * 1024) : storageSize(selection.reduce((total, f) => total + f.size, 0))}` : "Choose JPEG, PNG or WebP photos. Files upload one at a time."}
             </span>
           </label>
-          {error ? (
-            <div className="rounded-xl border border-[rgba(207,114,79,0.24)] bg-[rgba(207,114,79,0.08)] px-4 py-3 text-sm text-[var(--accent)]">
-              {error}
-            </div>
-          ) : null}
-          {uploadProgress ? (
-            <div className="rounded-xl border border-[rgba(47,125,92,0.18)] bg-[rgba(47,125,92,0.08)] px-4 py-3 text-sm text-[var(--forest)]">
-              {uploadProgress}
-            </div>
-          ) : null}
-          <button
-            className="rounded-full bg-[var(--forest)] px-5 py-3 text-sm font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-            disabled={isUploading}
-          >
-            {isUploading ? "Uploading photos..." : "Upload photos"}
-          </button>
-        </div>
+        </fieldset>
+        {stored ? <p role="status" className="text-sm font-semibold text-[var(--forest)]">{stored}</p> : null}
+        {error ? (
+          <div role="alert" className="rounded-xl border border-[rgba(207,114,79,0.24)] bg-[rgba(207,114,79,0.08)] px-4 py-3 text-sm text-[var(--accent)]">
+            {error}
+          </div>
+        ) : null}
+        {uploadProgress ? (
+          <div className="rounded-xl border border-[rgba(47,125,92,0.18)] bg-[rgba(47,125,92,0.08)] px-4 py-3 text-sm text-[var(--forest)]">
+            {uploadProgress}
+          </div>
+        ) : null}
+        <button
+          className="mt-4 w-full rounded-full bg-[var(--forest)] px-5 py-3 text-sm font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+          disabled={isUploading}
+        >
+          {isUploading ? "Uploading photos..." : synology ? "Upload previews" : "Upload photos"}
+        </button>
       </details>
     </form>
   );

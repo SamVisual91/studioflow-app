@@ -22,6 +22,7 @@ import {
   serializeContractDocument,
 } from "@/lib/contracts";
 import { hashPassword } from "@/lib/crypto";
+import { isGalleryFile, photoSelection, validOriginalLink } from "@/lib/gallery-photos";
 import { ensureDefaultPackagePresets, getDb } from "@/lib/db";
 import {
   ensureProjectDeliverablesTable,
@@ -57,6 +58,7 @@ import { ensureDocumentTemplatesTable } from "@/lib/templates";
 import {
   getUploadPublicPath,
   getUploadStorageDir,
+  getStorageRoot,
   resolveUploadStoragePath,
 } from "@/lib/storage";
 import {
@@ -4372,31 +4374,36 @@ export async function createPhotoAlbumCheckoutAction(formData: FormData) {
   const gallery = `/client-portal/${encodeURIComponent(token)}?tab=buy-videos`;
   const invalid = `${gallery}&error=payment-invalid`;
   const { price } = getAlbumPricing(db, project.id, title);
-  if (price <= 0 || price !== parsePhotoPrice(getString(formData, "albumPrice"))) redirect(invalid);
+  const cart = getString(formData, "checkout") === "selection";
+  if (!cart && (price <= 0 || price !== parsePhotoPrice(getString(formData, "albumPrice")))) redirect(invalid);
 
   // Freeze the contents at checkout so later uploads can't be unlocked by an old session.
-  const photos = db.prepare(
-    `SELECT id FROM project_deliverables WHERE project_id = ? AND media_type = 'PHOTO'
+  const available = db.prepare(
+    `SELECT id, price FROM project_deliverables WHERE project_id = ? AND media_type = 'PHOTO'
        AND COALESCE(NULLIF(album_title, ''), 'Final Gallery') = ?
        AND access_type = 'PAID' AND COALESCE(purchased_at, '') = ''`
-  ).all(project.id, title);
+  ).all(project.id, title) as { id: string; price: number | null }[];
+  const selection = cart ? photoSelection(available, formData.getAll("photoId").map(String)) : null;
+  if (cart && (!selection || selection.cents !== Number(getString(formData, "totalCents")))) redirect(invalid);
+  const photos = selection?.photos ?? available;
   if (!photos.length) redirect(gallery);
 
   const origin = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-  const amount = Math.round(price * 100);
+  const amount = selection?.cents ?? Math.round(price * 100);
+  const label = selection ? `${title} · ${photos.length} selected photo${photos.length === 1 ? "" : "s"}` : title;
   let checkout;
   try {
     checkout = await getStripe().checkout.sessions.create({
       mode: "payment",
       success_url: `${origin}${gallery}&openAlbum=${encodeURIComponent(title)}&album_session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}${gallery}&photo_canceled=1`,
-      metadata: { productType: "photo-album", projectId: project.id },
+      metadata: { productType: "photo-album", projectId: project.id, scope: cart ? "selection" : "album" },
       line_items: [{
         quantity: 1,
         price_data: {
           currency: "usd",
           unit_amount: amount,
-          product_data: { name: title, description: "Full photo album download" },
+          product_data: { name: label, description: cart ? "Selected originals only" : "Full photo album download" },
         },
       }],
     });
@@ -4408,8 +4415,8 @@ export async function createPhotoAlbumCheckoutAction(formData: FormData) {
   }
   if (!checkout.url) redirect(invalid);
   db.prepare(
-    "INSERT INTO photo_album_checkouts (session_id, project_id, album_title, amount_cents, photo_ids) VALUES (?, ?, ?, ?, ?)"
-  ).run(checkout.id, project.id, title, amount, JSON.stringify(photos.map((photo) => photo.id)));
+    "INSERT INTO photo_album_checkouts (session_id, project_id, album_title, amount_cents, photo_ids, scope) VALUES (?, ?, ?, ?, ?, ?)"
+  ).run(checkout.id, project.id, label, amount, JSON.stringify(photos.map((photo) => photo.id)), cart ? "selection" : "album");
   redirect(checkout.url);
 }
 
@@ -6320,6 +6327,10 @@ export async function updateProjectDeliverableAction(formData: FormData) {
   const title = rawTitle || deliverable.title || "Deliverable";
 
   let filePath = deliverable.file_path;
+  if (deliverable.media_type === "PHOTO" && deliverable.source_type === "SYNOLOGY") {
+    // Synology proof delivery is managed at the album level only.
+    redirect(`/projects/${projectId}/deliverables?error=deliverable-invalid`);
+  }
   if (deliverable.source_type === "SYNOLOGY" && synologyUrl) {
     try {
       const parsedUrl = new URL(synologyUrl);
@@ -6467,6 +6478,11 @@ export async function updateProjectPhotoAlbumAction(formData: FormData) {
     redirect(`${returnPath}${returnPath.includes("?") ? "&" : "?"}error=deliverable-missing`);
   }
 
+  if (!validOriginalLink(downloadAllUrl) && db.prepare(
+    "SELECT 1 FROM project_deliverables WHERE project_id = ? AND media_type = 'PHOTO' AND source_type = 'SYNOLOGY' AND album_title = ?"
+  ).get(projectId, albumTitle)) {
+    redirect(`${returnPath}${returnPath.includes("?") ? "&" : "?"}error=deliverable-link-invalid`);
+  }
   const normalizedAlbumTitle = nextAlbumTitle || albumTitle;
   const albumPrice = formData.has("albumPrice") ? parsePhotoPrice(getString(formData, "albumPrice")) : existing.price;
   if (!Number.isFinite(albumPrice) || (!albumPrice && existing.albumOnlyCount)) {
@@ -6569,6 +6585,14 @@ export async function updatePhotoAlbumCategoriesAction(formData: FormData) {
   redirectWithStatus("categorySaved", "1");
 }
 
+async function removeGalleryFile(path: string) {
+  if (isGalleryFile(path)) {
+    await unlink(join(getStorageRoot(), path)).catch(error => {
+      if (error.code !== "ENOENT") console.warn("Could not delete gallery photo", error.code);
+    });
+  }
+}
+
 export async function deleteProjectDeliverableAction(formData: FormData) {
   await requireUser();
 
@@ -6583,8 +6607,8 @@ export async function deleteProjectDeliverableAction(formData: FormData) {
   const db = getDb();
   ensureProjectDeliverablesTable();
   const deliverable = db
-    .prepare("SELECT title FROM project_deliverables WHERE id = ? AND project_id = ? LIMIT 1")
-    .get(deliverableId, projectId) as { title?: string } | undefined;
+    .prepare("SELECT title, file_path FROM project_deliverables WHERE id = ? AND project_id = ? LIMIT 1")
+    .get(deliverableId, projectId) as { title?: string; file_path?: string } | undefined;
 
   if (!deliverable) {
     redirect(`/projects/${projectId}/deliverables?error=deliverable-missing`);
@@ -6592,6 +6616,7 @@ export async function deleteProjectDeliverableAction(formData: FormData) {
 
   const timestamp = new Date().toISOString();
   db.prepare("DELETE FROM project_deliverables WHERE id = ? AND project_id = ?").run(deliverableId, projectId);
+  await removeGalleryFile(deliverable.file_path || "");
   updateProjectRecentActivity(
     db,
     projectId,
@@ -6624,13 +6649,11 @@ export async function deleteProjectPhotoAlbumAction(formData: FormData) {
 
   const db = getDb();
   ensureProjectDeliverablesTable();
-  const existing = db
-    .prepare(
-      "SELECT COUNT(*) as count FROM project_deliverables WHERE project_id = ? AND media_type = 'PHOTO' AND COALESCE(album_title, 'Final Gallery') = ?"
-    )
-    .get(projectId, albumTitle) as { count?: number } | undefined;
+  const existing = db.prepare(
+    "SELECT file_path FROM project_deliverables WHERE project_id = ? AND media_type = 'PHOTO' AND COALESCE(album_title, 'Final Gallery') = ?"
+  ).all(projectId, albumTitle);
 
-  if (!existing?.count) {
+  if (!existing.length) {
     redirect(`/projects/${projectId}/deliverables?error=deliverable-missing`);
   }
 
@@ -6638,6 +6661,7 @@ export async function deleteProjectPhotoAlbumAction(formData: FormData) {
   db.prepare(
     "DELETE FROM project_deliverables WHERE project_id = ? AND media_type = 'PHOTO' AND COALESCE(album_title, 'Final Gallery') = ?"
   ).run(projectId, albumTitle);
+  await Promise.all(existing.map(row => removeGalleryFile(String(row.file_path || ""))));
   updateProjectRecentActivity(
     db,
     projectId,

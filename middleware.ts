@@ -13,5 +13,7 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\..*).*)"],
+  // The photo route authenticates itself and doesn't use x-pathname. Avoid
+  // cloning (and truncating) its multipart requests in the 10 MB proxy buffer.
+  matcher: ["/((?!api/projects/[^/]+/deliverables/photos$|_next/static|_next/image|favicon.ico|.*\\..*).*)"],
 };

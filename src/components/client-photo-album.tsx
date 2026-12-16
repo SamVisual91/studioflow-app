@@ -1,25 +1,16 @@
 "use client";
 
+import Image from "next/image";
+import type { galleryPhoto } from "@/lib/gallery-photos";
 import type { ReactNode } from "react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   createPhotoAlbumCheckoutAction,
-  createPhotoDeliverableCheckoutAction,
   deleteProjectDeliverableAction,
   updatePhotoAlbumCategoriesAction,
 } from "@/app/actions";
 
-type ClientPhoto = {
-  id: string;
-  title: string;
-  caption: string;
-  filePath: string;
-  section: string;
-  accessType: "FREE" | "PAID";
-  price: number;
-  purchasedAt: string;
-  purchaseToken: string;
-};
+type ClientPhoto = ReturnType<typeof galleryPhoto>;
 
 type ClientPhotoAlbumProps = {
   albumPrice: number;
@@ -73,36 +64,27 @@ export function ClientPhotoAlbum({
   const [isOpen, setIsOpen] = useState(initialOpen);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [activeSection, setActiveSection] = useState("All");
-  const unlockedPhotos = useMemo(() => photos.filter(isPhotoUnlocked), [photos]);
+  const [cart, setCart] = useState<string[]>([]);
+  const [zoom, setZoom] = useState<number | null>(null);
+  const viewer = useRef<HTMLDialogElement>(null);
+  const cartPhotos = photos.filter(p => cart.includes(p.id) && !isPhotoUnlocked(p) && p.price > 0);
+  const totalCents = cartPhotos.reduce((sum, p) => sum + Math.round(p.price * 100), 0);
+  const unlockedPhotos = useMemo(() => photos.filter(p => p.downloadUrl && isPhotoUnlocked(p)), [photos]);
   const selectedPhotos = useMemo(
     () => unlockedPhotos.filter((photo) => selectedIds.includes(photo.id)),
     [selectedIds, unlockedPhotos]
   );
-  const sections = useMemo(() => {
-    const grouped = new Map<string, ClientPhoto[]>();
-
-    for (const photo of photos) {
-      const section = photo.section || "All";
-      grouped.set(section, [...(grouped.get(section) || []), photo]);
-    }
-
-    return Array.from(grouped.entries());
-  }, [photos]);
-  const customSectionNames = sections
-    .map(([section]) => section)
-    .filter((section) => section !== "All" && section !== "Gallery");
-  const sectionNames = ["All", ...customSectionNames];
-  const visiblePhotos =
-    activeSection === "All"
-      ? photos.filter((photo) => !photo.section || photo.section === "All" || photo.section === "Gallery")
-      : photos.filter((photo) => photo.section === activeSection);
-  const visibleUnlockedPhotos = visiblePhotos.filter(isPhotoUnlocked);
+  const sections = Array.from(new Set(photos.map(p => p.section || "All")));
+  const sectionNames = ["All", ...sections.filter(section => section !== "All")];
+  const visiblePhotos = activeSection === "All" ? photos : photos.filter(photo => photo.section === activeSection);
+  const currentPhoto = zoom === null ? null : visiblePhotos[zoom];
+  const selectablePhotos = visiblePhotos.filter(p => canEdit || p.downloadUrl);
   const hasLockedPhotos = photos.some((photo) => !isPhotoUnlocked(photo));
   const offerAlbum = hasLockedPhotos && albumPrice > 0;
 
   const togglePhoto = (id: string) => {
     const photo = photos.find((item) => item.id === id);
-    if (!photo || !isPhotoUnlocked(photo)) {
+    if (!photo || (!canEdit && !photo.downloadUrl)) {
       return;
     }
 
@@ -112,7 +94,7 @@ export function ClientPhotoAlbum({
   };
 
   const selectVisible = () => {
-    setSelectedIds(visibleUnlockedPhotos.map((photo) => photo.id));
+    setSelectedIds(selectablePhotos.map((photo) => photo.id));
   };
 
   const clearSelection = () => {
@@ -121,7 +103,7 @@ export function ClientPhotoAlbum({
 
   const downloadSelected = () => {
     selectedPhotos.forEach((photo, index) => {
-      window.setTimeout(() => downloadUrl(photo.filePath), index * 150);
+      window.setTimeout(() => downloadUrl(photo.downloadUrl), index * 150);
     });
   };
 
@@ -132,9 +114,13 @@ export function ClientPhotoAlbum({
     }
 
     unlockedPhotos.forEach((photo, index) => {
-      window.setTimeout(() => downloadUrl(photo.filePath), index * 150);
+      window.setTimeout(() => downloadUrl(photo.downloadUrl), index * 150);
     });
   };
+
+  function toggleCart(id: string) {
+    setCart(items => items.includes(id) ? items.filter(item => item !== id) : [...items, id]);
+  }
 
   const albumReturnPath = `${returnPath}${returnPath.includes("?") ? "&" : "?"}openAlbum=${encodeURIComponent(albumTitle)}`;
 
@@ -198,42 +184,49 @@ export function ClientPhotoAlbum({
                   <p className="text-xs uppercase tracking-[0.28em] text-white/44">Photo album</p>
                   <h3 className="mt-2 text-3xl font-semibold">{albumTitle}</h3>
                   <p className="mt-2 text-sm text-white/52">
-                    {selectedIds.length} selected of {unlockedPhotos.length} available photo
-                    {unlockedPhotos.length === 1 ? "" : "s"}
+                    {visiblePhotos.length} of {photos.length} photos · Tap a photo to enlarge
+                    {selectedIds.length > 0 ? ` · ${selectedIds.length} selected` : ""}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    className="rounded-full border border-white/14 px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45"
-                    disabled={visibleUnlockedPhotos.length === 0}
-                    onClick={selectVisible}
-                    type="button"
-                  >
-                    Select visible
-                  </button>
-                  <button
-                    className="rounded-full border border-white/14 px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-white/10"
-                    onClick={clearSelection}
-                    type="button"
-                  >
-                    Clear
-                  </button>
-                  <button
-                    className="rounded-full bg-white px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-[#11100f] transition hover:bg-white/86 disabled:cursor-not-allowed disabled:opacity-45"
-                    disabled={selectedPhotos.length === 0}
-                    onClick={downloadSelected}
-                    type="button"
-                  >
-                    Download selected
-                  </button>
-                  <button
-                    className="rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
-                    disabled={unlockedPhotos.length === 0}
-                    onClick={downloadAll}
-                    type="button"
-                  >
-                    Download all available
-                  </button>
+                  {canEdit || unlockedPhotos.length > 0 ? (
+                    <>
+                      <button
+                        className="rounded-full border border-white/14 px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45"
+                        disabled={selectablePhotos.length === 0}
+                        onClick={selectVisible}
+                        type="button"
+                      >
+                        Select visible
+                      </button>
+                      <button
+                        className="rounded-full border border-white/14 px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-white/10"
+                        onClick={clearSelection}
+                        type="button"
+                      >
+                        Clear
+                      </button>
+                    </>
+                  ) : null}
+                  {unlockedPhotos.length > 0 ? (
+                    <button
+                      className="rounded-full bg-white px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-[#11100f] transition hover:bg-white/86 disabled:cursor-not-allowed disabled:opacity-45"
+                      disabled={selectedPhotos.length === 0}
+                      onClick={downloadSelected}
+                      type="button"
+                    >
+                      Download selected
+                    </button>
+                  ) : null}
+                  {unlockedPhotos.length || (!hasLockedPhotos && downloadAllUrl) ? (
+                    <button
+                      className="rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+                      onClick={downloadAll}
+                      type="button"
+                    >
+                      {!hasLockedPhotos && downloadAllUrl ? "Open original folder" : "Download available"}
+                    </button>
+                  ) : null}
                   <button
                     className="rounded-full border border-white/14 px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-white/10"
                     onClick={() => setIsOpen(false)}
@@ -272,7 +265,7 @@ export function ClientPhotoAlbum({
                         : "border border-white/14 text-white hover:bg-white/10"
                     }`}
                     key={section}
-                    onClick={() => setActiveSection(section)}
+                    onClick={() => { setZoom(null); setActiveSection(section); }}
                     type="button"
                   >
                     {section}
@@ -318,16 +311,31 @@ export function ClientPhotoAlbum({
               ) : null}
             </div>
 
+            {showPurchaseActions && portalToken && cartPhotos.length > 0 ? (
+              <form className="sticky top-0 z-20 mx-5 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#24372e] p-4" action={createPhotoAlbumCheckoutAction}>
+                <input name="portalToken" type="hidden" value={portalToken} />
+                <input name="albumTitle" type="hidden" value={albumTitle} />
+                <input name="checkout" type="hidden" value="selection" />
+                <input name="totalCents" type="hidden" value={totalCents} />
+                {cartPhotos.map(p => <input key={p.id} name="photoId" type="hidden" value={p.id} />)}
+                <div aria-live="polite">
+                  <p className="font-semibold">Cart · {cartPhotos.length} {cartPhotos.length === 1 ? "photo" : "photos"} · {money.format(totalCents / 100)}</p>
+                  {offerAlbum && totalCents >= Math.round(albumPrice * 100) ? <p className="text-sm">Full album available above for {money.format(albumPrice)}.</p> : null}
+                </div>
+                <button type="button" className="text-sm underline" onClick={() => setCart([])}>Empty cart</button>
+                <button className="rounded-full bg-white px-5 py-2 text-sm font-semibold text-black">Check out</button>
+              </form>
+            ) : null}
             <div className="p-5">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {visiblePhotos.map((photo) => {
+                {visiblePhotos.map((photo, index) => {
                   const unlocked = isPhotoUnlocked(photo);
-                  const isSelected = unlocked && selectedIds.includes(photo.id);
+                  const isSelected = selectedIds.includes(photo.id) || cart.includes(photo.id);
 
                   return (
                     <article
                       key={photo.id}
-                      className={`group overflow-hidden rounded-[1.2rem] border bg-white/[0.06] transition hover:-translate-y-1 hover:bg-white/[0.09] ${
+                      className={`group relative overflow-hidden rounded-[1.2rem] border bg-white/[0.06] transition hover:-translate-y-1 hover:bg-white/[0.09] ${
                         isSelected
                           ? "border-[rgba(134,239,172,0.82)]"
                           : unlocked
@@ -371,103 +379,51 @@ export function ClientPhotoAlbum({
                         </form>
                       ) : null}
                       <button
-                        className="relative block w-full text-left"
-                        onClick={() => togglePhoto(photo.id)}
+                        aria-label={`Preview ${photo.title}`}
+                        className="relative block aspect-[4/3] w-full cursor-zoom-in overflow-hidden bg-black/45"
+                        onClick={() => { setZoom(index); viewer.current?.showModal(); }}
                         type="button"
                       >
-                        <div
-                          className={`aspect-[4/3] bg-cover bg-center transition duration-500 group-hover:scale-[1.03] ${
-                            unlocked ? "" : "brightness-[0.72] saturate-[0.72]"
-                          }`}
-                          style={{ backgroundImage: `url(${photo.filePath})` }}
-                        />
-                        {!unlocked ? <div className="absolute inset-0 bg-black/18" /> : null}
-                        <span
-                          className={`absolute right-3 top-3 grid min-h-8 min-w-8 place-items-center rounded-full border px-2 text-[0.62rem] font-black uppercase tracking-[0.12em] ${
-                            isSelected
-                              ? "border-[rgba(134,239,172,0.8)] bg-[rgba(134,239,172,0.92)] text-[#11100f]"
-                              : unlocked
-                                ? "border-white/28 bg-black/50 text-white"
-                                : "border-[rgba(207,114,79,0.32)] bg-[rgba(17,16,15,0.76)] text-white"
-                          }`}
-                        >
-                          {isSelected ? "Selected" : unlocked ? "" : "Locked"}
-                        </span>
-                        {unlocked ? (
-                          <span
-                            aria-label={`Download ${photo.title}`}
-                            className="absolute bottom-3 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/18 bg-black/58 text-white shadow-[0_10px_24px_rgba(0,0,0,0.28)] transition hover:bg-black/72"
-                            onClick={(event) => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              downloadUrl(photo.filePath);
-                            }}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter" || event.key === " ") {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                downloadUrl(photo.filePath);
-                              }
-                            }}
-                            role="button"
-                            tabIndex={0}
-                          >
-                            <svg
-                              aria-hidden="true"
-                              className="h-4 w-4"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth="2"
-                              viewBox="0 0 24 24"
-                            >
-                              <path d="M12 3v11" />
-                              <path d="m7 10 5 5 5-5" />
-                              <path d="M5 21h14" />
-                            </svg>
+                        <Image unoptimized src={photo.previewUrl} alt={photo.title} fill className="object-contain" />
+                        {!unlocked || isSelected ? (
+                          <span className="absolute right-3 top-3 rounded-full bg-black/75 px-3 py-1.5 text-xs font-semibold">
+                            {cart.includes(photo.id) ? "In cart" : isSelected ? "Selected" : photo.price ? money.format(photo.price) : "Album only"}
                           </span>
-                        ) : (
-                          <span className="absolute bottom-3 right-3 rounded-full border border-[rgba(207,114,79,0.28)] bg-[rgba(17,16,15,0.78)] px-3 py-2 text-[0.62rem] font-black uppercase tracking-[0.14em] text-white">
-                            {photo.price > 0 ? money.format(photo.price) : "Album only"}
-                          </span>
-                        )}
+                        ) : null}
+                        <span className="absolute bottom-3 right-3 rounded-full bg-black/60 px-3 py-1.5 text-xs">Enlarge</span>
                       </button>
                       <div className="p-4">
                         <p className="text-xs uppercase tracking-[0.22em] text-[rgba(134,239,172,0.8)]">
                           {photo.section || "Gallery"}
                         </p>
-                        <h5 className="mt-2 text-base font-semibold text-white">{photo.title}</h5>
+                        <h5 className="mt-2 break-words text-base font-semibold text-white">{photo.title}</h5>
                         {photo.caption ? (
                           <p className="mt-2 text-sm leading-6 text-white/58">{photo.caption}</p>
                         ) : null}
+                        {(canEdit || photo.downloadUrl) ? (
+                          <label className="mt-3 flex items-center gap-2 text-sm">
+                            <input type="checkbox" checked={selectedIds.includes(photo.id)} onChange={() => togglePhoto(photo.id)} />
+                            Select
+                          </label>
+                        ) : null}
                         {unlocked ? (
-                          <a
-                            className="mt-3 inline-flex text-sm font-semibold text-white underline decoration-white/30 underline-offset-4 transition hover:text-white/76"
-                            href={photo.filePath}
-                            target="_blank"
-                          >
-                            Open full size
-                          </a>
+                          photo.downloadUrl ? (
+                            <a className="mt-3 inline-flex text-sm font-semibold underline" href={photo.downloadUrl} target="_blank" rel="noopener noreferrer">
+                              Download original
+                            </a>
+                          ) : (
+                            <p className="mt-3 text-sm text-white/75">
+                              {!hasLockedPhotos && downloadAllUrl ? "Available in the original folder." : "Originals are available with the whole album."}
+                            </p>
+                          )
                         ) : !photo.price ? (
                           <p className="mt-3 text-sm text-white/70">Available with the full album.</p>
-                        ) : showPurchaseActions ? (
-                          <form action={createPhotoDeliverableCheckoutAction} className="mt-4 grid gap-3">
-                            <input name="photoToken" type="hidden" value={photo.purchaseToken} />
-                            <input name="returnPath" type="hidden" value={returnPath} />
-                            <div className="flex items-center justify-between gap-3 text-sm text-white/66">
-                              <span>Buy this photo</span>
-                              <span className="font-semibold text-white">{money.format(photo.price || 0)}</span>
-                            </div>
-                            <button className="inline-flex items-center justify-center rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white transition hover:brightness-110">
-                              Buy photo
-                            </button>
-                          </form>
-                        ) : (
-                          <div className="mt-4 rounded-[1rem] border border-[rgba(207,114,79,0.18)] bg-[rgba(207,114,79,0.08)] px-4 py-3 text-sm text-white/70">
-                            Client purchase required: {money.format(photo.price || 0)}
-                          </div>
-                        )}
+                        ) : showPurchaseActions && portalToken ? (
+                          <button type="button" aria-pressed={cart.includes(photo.id)} onClick={() => toggleCart(photo.id)}
+                            className="mt-4 w-full rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white">
+                            {cart.includes(photo.id) ? "Remove from cart" : `Add to cart · ${money.format(photo.price)}`}
+                          </button>
+                        ) : <p className="mt-3 text-sm">Client purchase required</p>}
                       </div>
                     </article>
                   );
@@ -475,6 +431,35 @@ export function ClientPhotoAlbum({
               </div>
             </div>
           </section>
+          <dialog ref={viewer} aria-label="Photo preview"
+            className="m-auto w-[96vw] max-w-5xl rounded-2xl bg-[#11100f] p-4 text-white backdrop:bg-black/90"
+            onClose={() => setZoom(null)}
+            onKeyDown={event => {
+              if (zoom === null) return;
+              if (event.key === "ArrowRight") setZoom((zoom + 1) % visiblePhotos.length);
+              if (event.key === "ArrowLeft") setZoom((zoom + visiblePhotos.length - 1) % visiblePhotos.length);
+            }}>
+            {currentPhoto && zoom !== null ? (
+              <>
+                <div className="flex items-center justify-between gap-3 pb-3">
+                  <span className="truncate">{currentPhoto.title} · {zoom + 1} / {visiblePhotos.length}</span>
+                  <button type="button" className="px-3 py-1" onClick={() => viewer.current?.close()}>Close preview</button>
+                </div>
+                <div className="relative h-[min(68dvh,850px)]">
+                  <Image unoptimized alt={currentPhoto.title} fill src={currentPhoto.previewUrl + "&large=1"} className="object-contain" />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 text-sm">
+                  <button type="button" onClick={() => setZoom((zoom + visiblePhotos.length - 1) % visiblePhotos.length)}>‹ Previous</button>
+                  {showPurchaseActions && portalToken && !isPhotoUnlocked(currentPhoto) && currentPhoto.price > 0 ? (
+                    <button type="button" className="rounded-full bg-white px-4 py-2 font-semibold text-black" onClick={() => toggleCart(currentPhoto.id)}>
+                      {cart.includes(currentPhoto.id) ? "Remove from cart" : `Add to cart · ${money.format(currentPhoto.price)}`}
+                    </button>
+                  ) : null}
+                  <button type="button" onClick={() => setZoom((zoom + 1) % visiblePhotos.length)}>Next ›</button>
+                </div>
+              </>
+            ) : null}
+          </dialog>
         </div>
       ) : null}
     </>

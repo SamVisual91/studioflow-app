@@ -7,13 +7,13 @@ import {
   updateProjectDeliverablesGalleryAction,
   uploadClientPortalImageAction,
 } from "@/app/actions";
+import { galleryFolder, galleryPhoto } from "@/lib/gallery-photos";
 import { ClientPhotoAlbum } from "@/components/client-photo-album";
 import { MediaCarousel } from "@/components/media-carousel";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb, parseJsonList } from "@/lib/db";
 import {
   ensureProjectDeliverablesTable,
-  isUploadedPhotoPath,
   markPhotoAlbumPaid,
   markPhotoDeliverablePaid,
 } from "@/lib/deliverables";
@@ -213,14 +213,11 @@ export default async function ClientPortalPage({
     }
   }
   const deliverablePhotos = db
-    .prepare("SELECT * FROM project_deliverables WHERE project_id = ? AND media_type = ? ORDER BY created_at DESC")
+    .prepare(`SELECT d.*, c.paid_at AS album_purchase
+              FROM project_deliverables d LEFT JOIN photo_album_checkouts c
+                ON c.project_id = d.project_id AND c.session_id = d.stripe_checkout_session_id AND c.scope = 'album'
+              WHERE d.project_id = ? AND d.media_type = ? ORDER BY d.created_at DESC`)
     .all(String(project.id), "PHOTO") as Array<Record<string, unknown>>;
-  // Keep original upload URLs out of both the photo grid and the fallback album cover.
-  for (const photo of deliverablePhotos) {
-    if (photo.access_type === "PAID" && !photo.purchased_at && isUploadedPhotoPath(String(photo.file_path))) {
-      photo.file_path = `/api/projects/${project.id}/deliverables/photos?preview=${photo.id}`;
-    }
-  }
   const galleryTitle = String(project.deliverables_gallery_title || `${String(project.client)} Video Library`);
   const galleryIntro = String(
     project.deliverables_gallery_intro ||
@@ -249,8 +246,7 @@ export default async function ClientPortalPage({
       return albums;
     }, new Map<string, Array<Record<string, unknown>>>())
   ).map(([title, photos]) => {
-    const hasLockedPhotos = photos.some((photo) => photo.access_type === "PAID" && !photo.purchased_at);
-    const downloadAllUrl = hasLockedPhotos ? "" : String(photos.find((photo) => photo.album_download_url)?.album_download_url || "");
+    const downloadAllUrl = galleryFolder(photos);
     const sections = new Set(photos.map((photo) => String(photo.album_section || "Gallery")));
 
     return {
@@ -259,7 +255,7 @@ export default async function ClientPortalPage({
       albumPrice: Number(photos.find((photo) => photo.album_price)?.album_price || 0),
       downloadAllUrl,
       sections: Array.from(sections),
-      cover: String(photos.find((photo) => photo.album_cover_image)?.album_cover_image || photos[0]?.file_path || ""),
+      cover: String(photos.find((photo) => photo.album_cover_image)?.album_cover_image || galleryPhoto(photos[0], String(project.id), token).previewUrl),
     };
   });
   const photoAlbumCount = photoAlbums.length;
@@ -432,13 +428,13 @@ export default async function ClientPortalPage({
               ) : null}
               {query.album_session_id ? (
                 albumPaid ? (
-                  <Banner message="Album purchased. Your photos are ready to download." tone="success" />
+                  <Banner message="Payment confirmed. Open the album for your purchased photos." tone="success" />
                 ) : (
                   <Banner message="Album payment hasn’t been confirmed yet. Refresh this page to check again." tone="warning" />
                 )
               ) : null}
-              {query.photo_session_id && query.photo_token ? (
-                <Banner message="Photo purchase received. Your download is now unlocked." tone="success" />
+              {query.photo_session_id && query.photo_token && deliverablePhotos.some(photo => photo.public_token === query.photo_token && photo.purchased_at) ? (
+                <Banner message="Photo purchase confirmed. Open the album for delivery details." tone="success" />
               ) : null}
               {query.photo_canceled === "1" ? (
                 <Banner message="Photo checkout was canceled." tone="warning" />
@@ -811,7 +807,7 @@ export default async function ClientPortalPage({
                     >
                       <div className="px-6 py-12 sm:px-8">
                         <div className="flex flex-wrap items-center justify-between gap-3">
-                          <p className="text-xs uppercase tracking-[0.3em] text-white/60">Private video gallery</p>
+                          <p className="text-xs uppercase tracking-[0.3em] text-white/60">Private media gallery</p>
                           {canEditGallery ? (
                             <Link
                               className="rounded-full border border-white/16 bg-white/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] text-white transition hover:bg-white/18"
@@ -1020,18 +1016,7 @@ export default async function ClientPortalPage({
                                 albumTitle={album.title}
                                 canEdit={canEditGallery}
                                 downloadAllUrl={album.downloadAllUrl}
-                                photos={album.photos.map((photo) => ({
-                                  id: String(photo.id),
-                                  title: String(photo.title),
-                                  caption: String(photo.caption || ""),
-                                  filePath: String(photo.file_path),
-                                  section: String(photo.album_section || "All"),
-                                  accessType:
-                                    String(photo.access_type || "FREE").toUpperCase() === "PAID" ? "PAID" : "FREE",
-                                  price: Number(photo.price || 0),
-                                  purchasedAt: String(photo.purchased_at || ""),
-                                  purchaseToken: String(photo.public_token || ""),
-                                }))}
+                                photos={album.photos.map(photo => galleryPhoto(photo, String(project.id), token))}
                                 projectId={String(project.id)}
                                 returnPath={`/client-portal/${token}?tab=buy-videos${isGalleryEditMode ? "&editGallery=1" : ""}`}
                                 initialOpen={query.openAlbum?.toLowerCase() === album.title.toLowerCase()}

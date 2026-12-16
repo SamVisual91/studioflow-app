@@ -60,9 +60,14 @@ export function ensureProjectDeliverablesTable() {
       album_title TEXT NOT NULL,
       amount_cents INTEGER NOT NULL,
       photo_ids TEXT NOT NULL,
+      scope TEXT NOT NULL DEFAULT 'album',
       paid_at TEXT
     );
   `);
+
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('photo_album_checkouts') WHERE name = 'scope'").get()) {
+    db.exec("ALTER TABLE photo_album_checkouts ADD COLUMN scope TEXT NOT NULL DEFAULT 'album'");
+  }
 
   try {
     db.exec("ALTER TABLE project_deliverables ADD COLUMN source_type TEXT;");
@@ -238,9 +243,10 @@ export function markPhotoAlbumPaid(session: Stripe.Checkout.Session) {
   const checkout = db.prepare(
     "SELECT * FROM photo_album_checkouts WHERE session_id = ? AND project_id = ?"
   ).get(session.id, projectId) as {
-    album_title: string; amount_cents: number; photo_ids: string; paid_at: string | null;
+    album_title: string; amount_cents: number; photo_ids: string; paid_at: string | null; scope: string;
   } | undefined;
-  if (!checkout || checkout.amount_cents !== session.amount_total) return false;
+  if (!checkout || checkout.amount_cents !== session.amount_total ||
+      checkout.scope !== (session.metadata.scope || "album")) return false;
   if (checkout.paid_at) return true;
 
   const project = db.prepare("SELECT id, client FROM projects WHERE id = ?").get(projectId) as
@@ -262,7 +268,7 @@ export function markPhotoAlbumPaid(session: Stripe.Checkout.Session) {
       ).run(timestamp, buyerEmail, session.id, timestamp, projectId, checkout.photo_ids);
       recordPhotoPayment({
         db, project, timestamp, buyerEmail, projectId, title: checkout.album_title,
-        price: checkout.amount_cents / 100, sourceId: session.id, isAlbum: true,
+        price: checkout.amount_cents / 100, sourceId: session.id, isAlbum: checkout.scope === "album",
       });
     }
     db.exec("COMMIT");

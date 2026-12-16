@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NextResponse } from "next/server";
 import sharp from "sharp";
+import { encodeProof, renderPhotoPreview } from "@/lib/photo-proofs";
+import { isGalleryFile, validOriginalLink } from "@/lib/gallery-photos";
 import { getCurrentUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import {
@@ -11,7 +13,7 @@ import {
   isUploadedPhotoPath,
   setAlbumPrice,
 } from "@/lib/deliverables";
-import { getUploadPublicPath, getUploadStorageDir, resolveUploadStoragePath } from "@/lib/storage";
+import { getStorageRoot, resolveUploadStoragePath } from "@/lib/storage";
 
 function getString(formData: FormData, key: string) {
   return String(formData.get(key) || "").trim();
@@ -43,47 +45,44 @@ function updateProjectRecentActivity(
   );
 }
 
-async function saveProjectDeliverableFile(file: File) {
-  const safeBaseName = file.name
-    .replace(/\.[^.]+$/, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48) || "deliverable";
-  const extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
-  const fileName = `${safeBaseName}-${randomUUID()}.${extension}`;
-  const publicDir = getUploadStorageDir("project-deliverables", "photo");
-  const filePath = join(publicDir, fileName);
-
-  await mkdir(publicDir, { recursive: true });
-  await writeFile(filePath, Buffer.from(await file.arrayBuffer()));
-
-  return getUploadPublicPath("project-deliverables", "photo", fileName);
-}
-
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
-  const previewId = new URL(request.url).searchParams.get("preview");
-  if (!previewId) return new NextResponse(null, { status: 404 });
-
+  const params = new URL(request.url).searchParams;
+  const missing = () => new NextResponse(null, { status: 404 });
   const photo = getDb().prepare(
-    "SELECT file_path FROM project_deliverables WHERE id = ? AND project_id = ? AND media_type = 'PHOTO'"
-  ).get(previewId, id) as { file_path: string } | undefined;
-  if (!photo || !isUploadedPhotoPath(photo.file_path)) {
-    return new NextResponse(null, { status: 404 });
+    `SELECT d.title, d.file_path, d.source_type, d.access_type, d.purchased_at, p.public_portal_token
+       FROM project_deliverables d JOIN projects p ON p.id = d.project_id
+      WHERE d.id = ? AND d.project_id = ? AND d.media_type = 'PHOTO'`
+  ).get(params.get("preview"), id);
+  if (!photo) return missing();
+  if ((!photo.public_portal_token || photo.public_portal_token !== params.get("portal")) && !(await getCurrentUser())) {
+    return missing();
   }
+  const path = String(photo.file_path);
+  if (!isGalleryFile(path) && !isUploadedPhotoPath(path)) return missing();
 
   try {
-    const preview = await sharp(resolveUploadStoragePath(photo.file_path))
-      .rotate()
-      .resize(640, 640, { fit: "inside", withoutEnlargement: true })
-      .jpeg({ quality: 70 })
-      .toBuffer();
+    const locked = photo.access_type === "PAID" && !photo.purchased_at;
+    const diskPath = isGalleryFile(path) ? join(getStorageRoot(), path) : resolveUploadStoragePath(path);
+    if (params.has("original")) {
+      if (locked || photo.source_type === "SYNOLOGY") return missing();
+      const filename = String(photo.title).replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 90) || "photo";
+      const ext = path.split(".").pop()?.toLowerCase() || "jpg";
+      if (!/^[a-z0-9]+$/.test(ext)) return missing();
+      return new NextResponse(new Uint8Array(await readFile(diskPath)), {
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Disposition": `attachment; filename="${filename}.${ext}"`,
+          "Cache-Control": "private, no-store",
+        },
+      });
+    }
+    const preview = await renderPhotoPreview(diskPath, locked, params.has("large") ? 1280 : 640);
     return new NextResponse(new Uint8Array(preview), {
-      headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=3600" },
+      headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=300", "X-Robots-Tag": "noindex" },
     });
   } catch {
-    return new NextResponse(null, { status: 404 });
+    return missing();
   }
 }
 
@@ -99,13 +98,22 @@ export async function POST(
     }
 
     const { id: routeProjectId } = await context.params;
-    const formData = await request.formData();
+    if (Number(request.headers.get("content-length")) > 65 * 1024 * 1024) {
+      return NextResponse.json({ error: "Choose files up to 64 MB or use Synology previews." }, { status: 413 });
+    }
+    const formData = await request.formData().catch(() => null);
+    if (!formData) {
+      return NextResponse.json({ error: "The upload was interrupted. Retry this photo or use Synology previews." }, { status: 400 });
+    }
     const projectId = getString(formData, "projectId");
 
     if (!routeProjectId || !projectId || routeProjectId !== projectId) {
       return NextResponse.json({ error: "Invalid project." }, { status: 400 });
     }
 
+    const proofOnly = getString(formData, "delivery") === "SYNOLOGY";
+    const offset = Number(getString(formData, "offset")) || 0;
+    const uploadId = getString(formData, "uploadId");
     const rawTitle = getString(formData, "title");
     const caption = getString(formData, "caption");
     const files = getUploadFiles(formData, "file");
@@ -116,6 +124,13 @@ export async function POST(
 
     if (files.length === 0) {
       return NextResponse.json({ error: "Choose at least one photo." }, { status: 400 });
+    }
+
+    if (proofOnly && (files.length !== 1 || !validOriginalLink(albumDownloadUrl))) {
+      return NextResponse.json({ error: "Use an HTTPS share link for the original album on Synology." }, { status: 400 });
+    }
+    if (uploadId && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(uploadId)) {
+      return NextResponse.json({ error: "Invalid upload reference." }, { status: 400 });
     }
 
     if (albumDownloadUrl) {
@@ -144,10 +159,11 @@ export async function POST(
       return NextResponse.json({ error: "Enter a valid price per photo, for the whole album, or both." }, { status: 400 });
     }
 
-    for (const file of files) {
-      if (!file.type.startsWith("image/")) {
-        return NextResponse.json({ error: "Choose image files only." }, { status: 400 });
-      }
+    if (proofOnly && pricing.photoPrice > 0) {
+      return NextResponse.json({ error: "Choose StudioFlow to sell individual photos. Synology previews are for whole albums only." }, { status: 400 });
+    }
+    if (uploadId && db.prepare("SELECT id FROM project_deliverables WHERE id = ? AND project_id = ?").get(uploadId, projectId)) {
+      return NextResponse.json({ ok: true, uploaded: 1 });
     }
 
     const title = rawTitle || `${project.client || "Client"} Photo Deliverable`;
@@ -156,29 +172,51 @@ export async function POST(
       "INSERT INTO project_deliverables (id, project_id, media_type, title, caption, file_path, source_type, thumbnail_path, album_title, album_section, album_download_url, access_type, price, public_token, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
 
-    for (const [index, photoFile] of files.entries()) {
-      const filePath = await saveProjectDeliverableFile(photoFile);
-      insertDeliverable.run(
-        randomUUID(),
-        projectId,
-        "PHOTO",
-        `${title} ${index + 1}`,
-        caption,
-        filePath,
-        "UPLOAD",
-        "",
-        albumTitle || "Final Gallery",
-        albumSection,
-        albumDownloadUrl,
-        accessType,
-        pricing.photoPrice,
-        randomUUID(),
-        timestamp,
-        timestamp
-      );
+    const dir = join(getStorageRoot(), "gallery-photos");
+    await mkdir(dir, { recursive: true });
+    const saved: string[] = [];
+    let storedBytes = 0;
+    try {
+      const rows = [];
+      for (const [index, file] of files.entries()) {
+        if (file.size > (proofOnly ? 4 : 64) * 1024 * 1024) {
+          return NextResponse.json({ error: "This file exceeds the upload limit. Try a smaller JPEG." }, { status: 413 });
+        }
+        const input = Buffer.from(await file.arrayBuffer());
+        const format = await sharp(input).metadata().then(m => m.format).catch(() => "");
+        if (!["jpeg", "png", "webp", "avif", "gif"].includes(format || "")) {
+          return NextResponse.json({ error: "Export this photo as JPEG, PNG or WebP and try again." }, { status: 400 });
+        }
+        const data = proofOnly ? await encodeProof(input).catch(() => null) : input;
+        if (!data) return NextResponse.json({ error: "Could not process this preview. Try a JPEG export." }, { status: 400 });
+        const name = `${randomUUID()}.${proofOnly ? "webp" : format === "jpeg" ? "jpg" : format}`;
+        const path = `gallery-photos/${name}`;
+        const diskPath = join(dir, name);
+        await writeFile(diskPath, data, { flag: "wx" });
+        saved.push(diskPath);
+        storedBytes += data.length;
+        const fileLabel = file.name.replace(/\.[^.]+$/, "").slice(0, 100);
+        rows.push([
+          (index === 0 && uploadId) || randomUUID(), projectId, "PHOTO",
+          `${title} ${offset + index + 1} · ${fileLabel}`, caption,
+          path, proofOnly ? "SYNOLOGY" : "UPLOAD", "",
+          albumTitle || "Final Gallery", albumSection, albumDownloadUrl, accessType,
+          pricing.photoPrice, randomUUID(), timestamp, timestamp,
+        ]);
+      }
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const row of rows) insertDeliverable.run(...row);
+        setAlbumPrice(db, projectId, albumTitle, pricing.albumPrice);
+        db.exec("COMMIT");
+        saved.length = 0;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    } finally {
+      await Promise.all(saved.map(path => unlink(path).catch(() => undefined)));
     }
-
-    setAlbumPrice(db, projectId, albumTitle, pricing.albumPrice);
     updateProjectRecentActivity(
       db,
       projectId,
@@ -186,10 +224,12 @@ export async function POST(
       timestamp
     );
 
-    return NextResponse.json({ ok: true, uploaded: files.length });
-  } catch {
+    return NextResponse.json({ ok: true, uploaded: files.length, storedBytes });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    console.error("Photo upload failed", code || "processing error");
     return NextResponse.json(
-      { error: "The photo batch was too large or the upload was interrupted. Try again with fewer large photos at once." },
+      { error: code === "ENOSPC" ? "Website storage is full." : "Could not save this photo. Retry or check website storage." },
       { status: 500 }
     );
   }
