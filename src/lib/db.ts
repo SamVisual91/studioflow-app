@@ -695,6 +695,8 @@ function createSchema(db: DatabaseSync) {
   ensureColumn(db, "project_deliverables", "album_title", "TEXT");
   ensureColumn(db, "project_deliverables", "album_section", "TEXT");
   ensureColumn(db, "project_deliverables", "album_download_url", "TEXT");
+  ensureColumn(db, "project_deliverables", "access_type", "TEXT");
+  ensureColumn(db, "project_deliverables", "purchased_at", "TEXT");
   ensureColumn(db, "projects", "public_portal_token", "TEXT");
   ensureColumn(db, "projects", "project_type", "TEXT");
   ensureColumn(db, "projects", "project_date", "TEXT");

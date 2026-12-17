@@ -15,6 +15,7 @@ import {
 import { ClientPortalHeroEditor } from "@/components/client-portal-hero-editor";
 import { MediaCarousel } from "@/components/media-carousel";
 import { galleryPhoto } from "@/lib/gallery-photos";
+import { bridgeConfigured, livePrefix } from "@/lib/synology-bridge";
 import { ClientPhotoAlbum } from "@/components/client-photo-album";
 import { DashboardShell } from "@/components/dashboard-shell";
 import { MediaGalleryBannerEditor } from "@/components/media-gallery-banner-editor";
@@ -147,6 +148,7 @@ export default async function ProjectDeliverablesPage({
     .prepare("SELECT * FROM video_paywalls WHERE project_id = ? ORDER BY created_at DESC")
     .all(project.id) as Array<Record<string, unknown>>;
   const videoDeliverables = deliverables.filter((item) => item.media_type === "VIDEO");
+  const standaloneFiles = deliverables.filter(item => !item.file_path.startsWith(livePrefix));
   const photoDeliverables = deliverables.filter((item) => item.media_type === "PHOTO");
   const returnPath = `/projects/${project.id}/deliverables`;
   const galleryTitle = projectSettings?.deliverables_gallery_title || `${project.client} Video Library`;
@@ -392,6 +394,8 @@ export default async function ProjectDeliverablesPage({
             </form>
 
             <ProjectPhotoDeliverableUploader
+              allowLive={user.role === "SUPER_ADMIN"}
+              bridgeReady={bridgeConfigured()}
               albumPrices={Object.fromEntries(photoAlbums.map((album) => [album.title, album.albumPrice]))}
               clientName={project.client}
               projectId={project.id}
@@ -1059,13 +1063,13 @@ export default async function ProjectDeliverablesPage({
             </div>
           </div>
 
-          {deliverables.length === 0 ? (
+          {standaloneFiles.length === 0 ? (
             <div className="mt-6 rounded-[1.5rem] border border-dashed border-black/[0.12] px-5 py-12 text-sm leading-7 text-[var(--muted)]">
-              No deliverables uploaded yet. Add final client videos or photos above and they will appear in this gallery.
+              {deliverables.length ? "Manage live Synology photos in Delivered galleries above." : "No deliverables uploaded yet. Add final client videos or photos above and they will appear in this gallery."}
             </div>
           ) : (
             <div className="mt-6 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-              {deliverables.map((deliverable) => (
+              {standaloneFiles.map((deliverable) => (
                 <article
                   key={deliverable.id}
                   className="group overflow-hidden rounded-[1.5rem] border border-black/[0.08] bg-white shadow-[0_14px_36px_rgba(59,36,17,0.08)] transition hover:-translate-y-1 hover:shadow-[0_22px_50px_rgba(59,36,17,0.14)]"

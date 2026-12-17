@@ -12,6 +12,22 @@ import {
 
 type ClientPhoto = ReturnType<typeof galleryPhoto>;
 
+function AlbumPreview({ src, title, large = false }: { src: string; title: string; large?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <span className="absolute inset-0 grid place-content-center gap-2 bg-neutral-900 px-3 text-center text-sm text-white">
+        Preview unavailable
+        {large
+          ? <button type="button" className="underline" onClick={() => setFailed(false)}>Try again</button>
+          : <span className="underline">Open to retry</span>}
+      </span>
+    );
+  }
+  return <Image unoptimized src={src} alt={title} fill className="object-contain"
+    onError={() => setFailed(true)} />;
+}
+
 type ClientPhotoAlbumProps = {
   albumPrice: number;
   portalToken?: string;
@@ -384,7 +400,7 @@ export function ClientPhotoAlbum({
                         onClick={() => { setZoom(index); viewer.current?.showModal(); }}
                         type="button"
                       >
-                        <Image unoptimized src={photo.previewUrl} alt={photo.title} fill className="object-contain" />
+                        <AlbumPreview src={photo.previewUrl} title={photo.title} />
                         {!unlocked || isSelected ? (
                           <span className="absolute right-3 top-3 rounded-full bg-black/75 px-3 py-1.5 text-xs font-semibold">
                             {cart.includes(photo.id) ? "In cart" : isSelected ? "Selected" : photo.price ? money.format(photo.price) : "Album only"}
@@ -446,7 +462,7 @@ export function ClientPhotoAlbum({
                   <button type="button" className="px-3 py-1" onClick={() => viewer.current?.close()}>Close preview</button>
                 </div>
                 <div className="relative h-[min(68dvh,850px)]">
-                  <Image unoptimized alt={currentPhoto.title} fill src={currentPhoto.previewUrl + "&large=1"} className="object-contain" />
+                  <AlbumPreview large key={currentPhoto.id} title={currentPhoto.title} src={currentPhoto.previewUrl + "&large=1"} />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-3 text-sm">
                   <button type="button" onClick={() => setZoom((zoom + visiblePhotos.length - 1) % visiblePhotos.length)}>‹ Previous</button>

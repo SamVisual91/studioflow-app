@@ -1,6 +1,8 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
+import NextImage from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { validOriginalLink } from "@/lib/gallery-photos";
 
@@ -39,15 +41,23 @@ export function ProjectPhotoDeliverableUploader({
   clientName,
   returnPath,
   albumPrices,
+  allowLive,
+  bridgeReady,
 }: {
   projectId: string;
   clientName: string;
   returnPath: string;
   albumPrices: Record<string, number>;
+  allowLive: boolean;
+  bridgeReady: boolean;
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
-  const [synology, setSynology] = useState(true);
+  const [method, setMethod] = useState("SYNOLOGY");
+  const synology = method !== "UPLOAD";
+  const live = method === "LIVE";
+  const [scan, setScan] = useState<{ count: number; digest: string; sample: string } | null>(null);
+  const [nasFolder, setNasFolder] = useState("");
   const [selection, setSelection] = useState<File[]>([]);
   const [stored, setStored] = useState("");
   const session = useRef({ ids: [] as string[], next: 0, bytes: 0 });
@@ -58,6 +68,40 @@ export function ProjectPhotoDeliverableUploader({
   const [albumTitle, setAlbumTitle] = useState("Final Gallery");
   const existingPrice = albumPrices[albumTitle.trim() || "Final Gallery"];
 
+  async function checkOrLink(form: HTMLFormElement) {
+    const fields = new FormData(form);
+    setError("");
+    setStored("");
+    setIsUploading(true);
+    try {
+      const response = await fetch(`/api/projects/${projectId}/deliverables/synology`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: scan ? "link" : "check", folder: nasFolder, digest: scan?.digest,
+          title: albumTitle, price: fields.get("albumPrice"), url: fields.get("albumDownloadUrl"),
+        }),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.count) {
+        if (result?.rescan) setScan(null);
+        throw new Error(result?.error || "Could not connect. Check your sign-in and try again.");
+      }
+      if (!scan) {
+        setScan(result);
+        setAlbumTitle(nasFolder.trim());
+        return;
+      }
+      setStored(`${result.count} photos linked. Keep the connector online for client previews.`);
+      setScan(null);
+      setNasFolder("");
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Check the Synology connector and try again.");
+    } finally {
+      setIsUploading(false);
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
@@ -67,6 +111,7 @@ export function ProjectPhotoDeliverableUploader({
       return;
     }
 
+    if (live) return checkOrLink(form);
     const fileInput = form.elements.namedItem("file") as HTMLInputElement | null;
     const files = Array.from(fileInput?.files || []);
 
@@ -158,15 +203,57 @@ export function ProjectPhotoDeliverableUploader({
           <label className="grid gap-2 text-sm font-semibold">
             Delivery method
             <select className="rounded-xl border border-black/[0.08] bg-white px-4 py-3" name="delivery"
-              value={synology ? "SYNOLOGY" : "UPLOAD"} onChange={event => setSynology(event.target.value === "SYNOLOGY")}>
-              <option value="SYNOLOGY">Synology · whole album only</option>
+              value={method} onChange={event => {
+                setMethod(event.target.value);
+                if (live || event.target.value === "LIVE") setAlbumTitle("Final Gallery");
+                setScan(null);
+                setStored("");
+                setError("");
+                setIsPaid(true);
+                setSelection([]);
+              }}>
+              <option value="SYNOLOGY">Synology · upload previews</option>
+              {allowLive && <option value="LIVE">Synology · live album previews</option>}
               <option value="UPLOAD">StudioFlow · individual photos or both</option>
             </select>
             <span className="text-xs font-normal leading-5 text-[var(--muted)]">
-              {synology ? "Previews are made on this device. Only a compressed copy (up to 256 KB per photo) is stored on the website. Keep the original files on Synology."
+              {live ? "Clients browse watermarked previews here. Only the photo list is saved. Keep the connector running and use a separate folder for each paid album."
+                : synology ? "Previews are made on this device. Only a compressed copy (up to 256 KB per photo) is stored on the website. Keep the original files on Synology."
                 : "Store full-resolution originals on this website for individual downloads. Maximum 64 MB per photo."}
             </span>
           </label>
+          {live ? (
+            <div className="grid gap-3 rounded-2xl border border-black/10 bg-white/70 p-4">
+              <Link href="/projects/synology" className="text-sm underline">
+                {bridgeReady ? "Test Synology connection" : "Set up Synology connection"}
+              </Link>
+              <label className="grid gap-2 text-sm font-semibold">
+                Album folder on Synology
+                <input required className="rounded-xl border border-black/10 bg-white px-4 py-3"
+                  maxLength={160} placeholder="e.g. Miller Wedding" value={nasFolder}
+                  onChange={e => { setNasFolder(e.target.value); setScan(null); setError(""); setStored(""); }} />
+              </label>
+              <p className="text-xs leading-5 text-[var(--muted)]">Enter a folder name inside the connected directory. Up to 3,000 JPEG, PNG or WebP photos. Subfolders are excluded.</p>
+              {scan && <>
+                <NextImage unoptimized alt="First watermarked preview" width={420} height={280}
+                  className="max-h-52 w-full rounded-xl bg-black/90 object-contain"
+                  src={`data:image/jpeg;base64,${scan.sample}`} />
+                <p className="text-sm font-semibold">{scan.count} photos found. Confirm this is the right album.</p>
+                <label className="grid gap-2 text-sm font-semibold">New album name
+                  <input required maxLength={120} className="rounded-xl border border-black/10 px-4 py-3"
+                    value={albumTitle} onChange={e => setAlbumTitle(e.target.value)} />
+                </label>
+                <label className="grid gap-2 text-sm font-semibold">Original folder link after payment
+                  <input name="albumDownloadUrl" type="url" required placeholder="https://…"
+                    className="rounded-xl border border-black/10 px-4 py-3" />
+                </label>
+                <label className="grid gap-2 text-sm font-semibold">Whole album price ($)
+                  <input name="albumPrice" type="number" min="0.01" step="0.01" max="999999.99" required
+                    className="rounded-xl border border-black/10 px-4 py-3" />
+                </label>
+              </>}
+            </div>
+          ) : <>
           <label className="grid gap-2 text-sm font-semibold">
             Title
             <input
@@ -186,7 +273,7 @@ export function ProjectPhotoDeliverableUploader({
               Album name
               <input
                 className="rounded-xl border border-black/[0.08] bg-white px-4 py-3"
-                defaultValue="Final Gallery"
+                value={albumTitle}
                 name="albumTitle"
                 onChange={(event) => setAlbumTitle(event.target.value)}
               />
@@ -223,7 +310,7 @@ export function ProjectPhotoDeliverableUploader({
               Photo access
               <select
                 className="rounded-xl border border-black/[0.08] bg-white px-4 py-3"
-                defaultValue="PAID"
+                value={isPaid ? "PAID" : "FREE"}
                 name="accessType"
                 onChange={(event) => setIsPaid(event.target.value === "PAID")}
               >
@@ -269,6 +356,7 @@ export function ProjectPhotoDeliverableUploader({
             Photo files
             <input
               accept="image/*"
+              key={method}
               className="rounded-xl border border-black/[0.08] bg-white px-4 py-3 text-sm"
               name="file"
               onChange={event => {
@@ -285,6 +373,7 @@ export function ProjectPhotoDeliverableUploader({
               {selection.length ? `${selection.length} selected · Website storage: ${synology ? "up to " + storageSize(selection.length * 256 * 1024) : storageSize(selection.reduce((total, f) => total + f.size, 0))}` : "Choose JPEG, PNG or WebP photos. Files upload one at a time."}
             </span>
           </label>
+          </>}
         </fieldset>
         {stored ? <p role="status" className="text-sm font-semibold text-[var(--forest)]">{stored}</p> : null}
         {error ? (
@@ -299,9 +388,10 @@ export function ProjectPhotoDeliverableUploader({
         ) : null}
         <button
           className="mt-4 w-full rounded-full bg-[var(--forest)] px-5 py-3 text-sm font-semibold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-          disabled={isUploading}
+          disabled={isUploading || (live && !bridgeReady)}
         >
-          {isUploading ? "Uploading photos..." : synology ? "Upload previews" : "Upload photos"}
+          {live ? (isUploading ? "Connecting…" : scan ? "Link paid album" : "Check folder")
+            : isUploading ? "Uploading photos..." : synology ? "Upload previews" : "Upload photos"}
         </button>
       </details>
     </form>

@@ -15,8 +15,8 @@ export async function encodeProof(input: Buffer) {
   throw new Error("Preview exceeds storage limit");
 }
 
-export async function renderPhotoPreview(path: string, locked: boolean, size: number) {
-  const { data, info } = await sharp(path).rotate()
+export async function renderPhotoPreview(path: string | Buffer, locked: boolean, size: number) {
+  const { data, info } = await sharp(path, Buffer.isBuffer(path) ? { limitInputPixels: 1280 * 1280 } : {}).rotate()
     .resize(size, size, { fit: "inside", withoutEnlargement: true })
     .removeAlpha().toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
   const { width, height, channels } = info;

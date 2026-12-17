@@ -14,6 +14,7 @@ import {
   setAlbumPrice,
 } from "@/lib/deliverables";
 import { getStorageRoot, resolveUploadStoragePath } from "@/lib/storage";
+import { getNasProof, livePrefix } from "@/lib/synology-bridge";
 
 function getString(formData: FormData, key: string) {
   return String(formData.get(key) || "").trim();
@@ -59,11 +60,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     return missing();
   }
   const path = String(photo.file_path);
-  if (!isGalleryFile(path) && !isUploadedPhotoPath(path)) return missing();
+  const live = photo.source_type === "SYNOLOGY" && path.startsWith(livePrefix);
+  if (!live && !isGalleryFile(path) && !isUploadedPhotoPath(path)) return missing();
+  if (params.has("original") && photo.source_type === "SYNOLOGY") return missing();
 
   try {
     const locked = photo.access_type === "PAID" && !photo.purchased_at;
-    const diskPath = isGalleryFile(path) ? join(getStorageRoot(), path) : resolveUploadStoragePath(path);
+    const diskPath = live ? "" : isGalleryFile(path) ? join(getStorageRoot(), path) : resolveUploadStoragePath(path);
     if (params.has("original")) {
       if (locked || photo.source_type === "SYNOLOGY") return missing();
       const filename = String(photo.title).replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 90) || "photo";
@@ -77,11 +80,12 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         },
       });
     }
-    const preview = await renderPhotoPreview(diskPath, locked, params.has("large") ? 1280 : 640);
+    const preview = await renderPhotoPreview(live ? await getNasProof(path) : diskPath, locked, params.has("large") ? 1280 : 640);
     return new NextResponse(new Uint8Array(preview), {
       headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=300", "X-Robots-Tag": "noindex" },
     });
   } catch {
+    if (live) return new NextResponse(null, { status: 503, headers: { "Cache-Control": "no-store" } });
     return missing();
   }
 }

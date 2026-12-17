@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { mkdtempDisposableSync, readFileSync, readdirSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempDisposableSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { connect, connectorKey, handleJob } from "../synology/connector.mjs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,4 +121,96 @@ test("local gallery uploads, preview permissions and checkout fulfillment", asyn
   assert.ok(view(proof).purchasedAt);
   assert.equal(view(proof).downloadUrl,"");
   assert.equal((await get(view(proof).previewUrl+"&original=1")).status,404);
+
+  await t.test("Synology connector serves a paid album through the private gallery without storing image files", async t => {
+    const relay = await import("../src/app/api/synology/preview/route.ts");
+    const link = await import("../src/app/api/projects/[id]/deliverables/synology/route.ts");
+    const setup = await import("../src/app/api/synology/setup/route.ts");
+    const identity = join(temp.path, "identity");
+    const key = await connectorKey(identity);
+    assert.equal(await connectorKey(identity), key);
+    const fingerprint = createHash("sha256").update(key).digest("hex");
+    const configure = (action, code = fingerprint) => setup.POST(new Request(origin, {
+      method: "POST", headers: {"content-type":"application/json"},
+      body: JSON.stringify({action, fingerprint:code})
+    }));
+    const old = process.env.SYNOLOGY_PREVIEW_KEY;
+    delete process.env.SYNOLOGY_PREVIEW_KEY;
+    t.after(() => {
+      if (old === undefined) delete process.env.SYNOLOGY_PREVIEW_KEY;
+      else process.env.SYNOLOGY_PREVIEW_KEY = old;
+    });
+    const config = {folder:"Studio test", title:"Live album", price:"49", url:folder};
+    const submit = (fields = {}) => link.POST(new Request(origin, {
+      method:"POST", headers:{"content-type":"application/json"},
+      body: JSON.stringify({...config,action:"check",...fields})
+    }), ctx);
+    assert.equal((await submit()).status,403);
+    assert.equal((await configure("pair")).status,403);
+    globalThis.testPhotoUser = {role:"SUPER_ADMIN"};
+    assert.equal((await configure("pair", "bad")).status,400);
+    assert.equal((await configure("pair")).status,200);
+    assert.equal((await configure("pair")).status,409);
+    assert.equal((await relay.POST(new Request(origin, { headers: {authorization:"Bearer " + fingerprint} }))).status,401);
+    assert.equal((await submit({folder:"../outside"})).status,400);
+    assert.equal((await submit()).status,503);
+    assert.equal((await relay.POST(new Request(origin))).status,401);
+    const root = join(temp.path, "nas");
+    const dir = join(root, config.folder);
+    mkdirSync(dir, {recursive:true});
+    mkdirSync(join(root,"Connector-Test"));
+    for (const name of ["image10.jpg","image2.jpg",".hidden.jpg","notes.txt"]) writeFileSync(join(dir,name),image);
+    await assert.rejects(handleJob(root, {kind:"list",folder:".."}));
+    await assert.rejects(handleJob(root, {kind:"preview",file:"../private.jpg",version:"1-2"}));
+
+    const ready = Promise.withResolvers();
+    const server = createServer(async (req, res) => {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const abort = new AbortController();
+      res.on("close", () => abort.abort());
+      const result = relay.POST(new Request(origin+req.url,{
+        method:"POST",headers:req.headers,body:Buffer.concat(chunks),signal:abort.signal
+      }));
+      ready.resolve();
+      const response = await result;
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    });
+    server.listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const stop = new AbortController();
+    const worker = connect(root, "http://127.0.0.1:"+server.address().port, key, stop.signal);
+    t.after(async () => {
+      stop.abort();
+      server.close();
+      server.closeAllConnections();
+      await worker;
+    });
+    await ready.promise;
+    assert.equal((await configure("test")).status,200);
+    const scan = await (await submit()).json();
+    assert.equal(scan.count,2);
+    assert.equal((await sharp(Buffer.from(scan.sample,"base64")).metadata()).width,420);
+    assert.equal((await submit({action:"link",digest:"changed"})).status,409);
+    const publish = () => submit({action:"link",digest:scan.digest});
+    assert.equal((await publish()).status,200);
+    assert.equal((await publish()).status,409);
+    const rows = db.prepare("SELECT * FROM project_deliverables WHERE album_title=?").all(config.title);
+    assert.deepEqual(rows.map(r=>r.title),["image2.jpg","image10.jpg"]);
+    assert.equal(galleryFolder(rows),"");
+    globalThis.testPhotoUser = null;
+    const url = view(rows[0].id).previewUrl;
+    assert.equal((await get(url.replace("portal=portal","portal=x"))).status,404);
+    assert.equal((await get(url+"&original=1")).status,404);
+    const marked = Buffer.from(await (await get(url)).arrayBuffer());
+    assert.equal((await sharp(marked).metadata()).width,640);
+    pay("album",rows.map(r=>r.id),4900);
+    assert.ok(!marked.equals(Buffer.from(await (await get(url)).arrayBuffer())));
+    assert.equal((await get(url+"&original=1")).status,404);
+    assert.equal(galleryFolder(rows.map(r=>({...row(r.id),album_purchase:"paid"}))),folder);
+    writeFileSync(join(dir,"image2.jpg"),Buffer.from("changed"));
+    assert.equal((await get(url)).status,503);
+    assert.equal(readdirSync("data/gallery-photos").length,3);
+  });
 });
