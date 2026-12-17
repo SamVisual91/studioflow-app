@@ -1,5 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getStorageRoot } from "@/lib/storage";
 
@@ -39,7 +39,17 @@ export function bridgeConfigured() {
 
 export function pairBridge(value: string) {
   if (bridgeConfigured() || !/^[a-f0-9]{64}$/.test(value)) return false;
-  writeFileSync(pairingFile, value, { flag: "wx", mode: 0o600, flush: true });
+  const fd = openSync(pairingFile, "wx", 0o600);
+  try {
+    writeFileSync(fd, value);
+    fsyncSync(fd);
+  } catch (error) {
+    // A full volume can leave an empty file that blocks all future attempts.
+    unlinkSync(pairingFile);
+    throw error;
+  } finally {
+    closeSync(fd);
+  }
   return true;
 }
 
