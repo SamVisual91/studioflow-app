@@ -188,7 +188,11 @@ test("local gallery uploads, preview permissions and checkout fulfillment", asyn
       await worker;
     });
     await ready.promise;
-    assert.equal((await configure("test")).status,200);
+    const sample = await configure("test");
+    assert.equal(sample.status,200);
+    const testImage = sharp(Buffer.from((await sample.json()).sample,"base64"));
+    const { channels } = await testImage.stats();
+    assert.ok(channels.every(c => c.max - c.min > 70), "the flat test image must visibly show the watermark");
     const scan = await (await submit()).json();
     assert.equal(scan.count,2);
     assert.equal((await sharp(Buffer.from(scan.sample,"base64")).metadata()).width,420);
